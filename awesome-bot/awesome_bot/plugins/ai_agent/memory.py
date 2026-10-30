@@ -1,0 +1,68 @@
+"""将 MySQL 的近期收发记录整理成模型上下文；群内所有成员共享。"""
+
+import json
+from datetime import datetime, timezone
+
+from nonebot import require
+from nonebot.adapters.onebot.v11 import GroupMessageEvent, MessageEvent
+from openai.types.chat import ChatCompletionMessageParam
+
+storage = require("db_storage")
+
+
+def format_user_message(user_id, sender, content: str, timestamp: int, anonymous=None) -> str:
+    if isinstance(sender, str):
+        sender = json.loads(sender)
+    sender = sender or {}
+    if anonymous:
+        if isinstance(anonymous, str):
+            anonymous = json.loads(anonymous)
+        label = f"匿名成员 {anonymous.get('name', '')}"
+    else:
+        name = sender.get("card") or sender.get("nickname") or "用户"
+        label = f"{name}（QQ：{user_id}）"
+    timestamp_text = datetime.fromtimestamp(timestamp, timezone.utc).isoformat()
+    return f"[{timestamp_text}] {label}：{content}"
+
+
+async def load_history(
+    event: MessageEvent, limit: int, max_chars: int,
+) -> list[ChatCompletionMessageParam]:
+    group = isinstance(event, GroupMessageEvent)
+    rows = await storage.api.get_recent_messages(
+        self_id=str(event.self_id), message_type="group" if group else "private",
+        target_id=str(event.group_id if group else event.user_id),
+        current_message_id=event.message_id, limit=limit,
+    )
+    # 保留最近内容，限制模型输入体积；完整原文仍然保留在数据库。
+    history: list[ChatCompletionMessageParam] = []
+    remaining = max_chars
+    for row in reversed(rows):
+        content = row["text_content"] or ""
+        if not content:
+            segments = row["message"]
+            if isinstance(segments, str):
+                segments = json.loads(segments)
+            content = " ".join(f"[{seg['type']}]" for seg in segments if seg["type"] != "text")
+        if not content:
+            continue
+        outgoing = row["direction"] == "outgoing" and str(row["user_id"]) == str(event.self_id)
+        if not outgoing:
+            content = format_user_message(
+                row["user_id"], row["sender"], content, row["time"], row.get("anonymous"),
+            )
+        if remaining <= 0:
+            break
+        if len(content) > remaining:
+            # 只截取发给模型的副本。
+            marker = "…[上下文截断]"
+            if remaining <= len(marker):
+                break
+            content = content[:remaining - len(marker)] + marker
+        if outgoing:
+            history.append({"role": "assistant", "content": content})
+        else:
+            history.append({"role": "user", "content": content})
+        remaining -= len(content)
+    history.reverse()
+    return history
