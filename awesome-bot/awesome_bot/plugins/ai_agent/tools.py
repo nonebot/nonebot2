@@ -105,7 +105,6 @@ async def search_chat_messages(query: str, event: MessageEvent) -> str:
     hits = await storage.api.search_chat_messages(
         scope=scope,
         query=query.strip(),
-        top_k=5,
     )
 
     return json.dumps(

@@ -46,21 +46,25 @@ async def upsert_message(
 async def search_messages(
     scope: ConversationScope,
     query: str,
-    top_k: int = 5,
+    top_k: int = 40,
 ):
     query = query.strip()
     if not query:
         raise ValueError("查询内容不能为空")
-    if type(top_k) is not int or not 1 <= top_k <= 20:
-        raise ValueError("top_k 必须是 1～20 的整数")
+    if type(top_k) is not int or not 1 <= top_k <= 100:
+        raise ValueError("召回数量必须是 1 到 100 的整数")
 
     def search(collection):
+        count = collection.count()
+        if count == 0:
+            return {"ids": [[]], "documents": [[]], "metadatas": [[]], "distances": [[]]}
         vectors = encode([query], query=True)
         results = collection.query(
             query_embeddings=vectors,
-            n_results=top_k,
+            n_results=min(top_k, count),
             where={
                 "$and": [
+                    {"record_type": "message"},
                     {"self_id": scope.self_id},
                     {"message_type": scope.message_type},
                     {"conversation_id": str(scope.conversation_id)},

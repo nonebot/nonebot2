@@ -4,6 +4,12 @@ scope 必须由当前事件的机器人和已验证会话生成，不接收模�
 索引写入从 MySQL 读取正文；检索结果再次回查 MySQL 的归属和有效状态。
 """
 
+from uuid import uuid4
+
+from nonebot import get_plugin_config, logger
+
+from .config import Config
+from .chroma.reranking import rerank_messages
 from .chroma.memories import delete_memory as delete_memory_index
 from .chroma.memories import search_memories as search_index
 from .chroma.memories import upsert_memory
@@ -11,7 +17,9 @@ from .mysql.connection import mysql_pool
 from .schemas import ConversationScope, MemoryHit
 from .chroma.messages import search_messages
 from .mysql.queries import get_message_by_id as get_message_by_id_mysql
-from .mysql.queries import get_recent_messages
+from .redis.messages import get_recent_messages
+
+config = get_plugin_config(Config)
 
 __all__ = [
     "ConversationScope", "MemoryHit", "index_memory", "search_memories",
@@ -61,34 +69,132 @@ async def search_memories(
     return valid
 
 async def search_chat_messages(
-    scope:ConversationScope,
-    query:str,
-    top_k:int=5,
-)->list[dict]:
-    result=await search_messages(
-        scope=scope, 
-        query=query, 
-        top_k=top_k)
-    metadata_group=result.get("metadatas")
+    scope: ConversationScope,
+    query: str,
+    top_k: int | None = None,
+) -> list[dict]:
+    """向量召回候选，验证 SQL 原文后重排，最多返回 top_k 条。"""
+    trace_id = uuid4().hex[:12]
+    logger.debug(
+        "[RAG:{}] 开始检索 query={} scope={}",
+        trace_id,
+        query,
+        scope.model_dump(),
+    )
+    top_k = config.rag_top_k if top_k is None else top_k
+    if type(top_k) is not int or not 1 <= top_k <= 20:
+        raise ValueError("top_k 必须是 1 到 20 的整数")
+    result = await search_messages(
+        scope=scope, query=query, top_k=max(top_k, config.rag_recall_limit),
+    )
+    logger.debug(
+        "[RAG:{}] 向量召回 ids={} distances={}",
+        trace_id,
+        result.get("ids"),
+        result.get("distances"),
+    )
+    metadata_group = result.get("metadatas")
     if not metadata_group:
+        logger.info("[RAG:{}] 检索完成：无候选，返回 0 条", trace_id)
         return []
+    vector_ids = (result.get("ids") or [[]])[0]
+    documents = (result.get("documents") or [[]])[0]
+    distances = (result.get("distances") or [[]])[0]
     messages = []
-    for metadata in metadata_group[0]:
-        if not metadata or metadata.get("record_type") != "message" :
+    seen = set()
+    for rank, (metadata, document, distance) in enumerate(
+        zip(metadata_group[0], documents, distances), start=1,
+    ):
+        vector_id = vector_ids[rank - 1] if rank <= len(vector_ids) else None
+        if not metadata or metadata.get("record_type") != "message":
+            logger.debug(
+                "[RAG:{}] 过滤向量 id={}：缺少消息类型元数据或不是消息记录",
+                trace_id, vector_id,
+            )
             continue
         message_record_id = int(metadata["message_record_id"])
+        if message_record_id in seen:
+            logger.debug(
+                "[RAG:{}] 过滤重复记录 id={}", trace_id, message_record_id,
+            )
+            continue
+        seen.add(message_record_id)
         row = await get_message_by_id_mysql(
             scope=scope,
             message_record_id=message_record_id,
         )
         if row is None:
+            logger.debug(
+                "[RAG:{}] 过滤记录 id={}：当前范围内不存在有效原文，可能已删除或撤回",
+                trace_id, message_record_id,
+            )
+            continue
+        if not row["text_content"]:
+            logger.debug(
+                "[RAG:{}] 过滤记录 id={}：原文没有文字", trace_id, message_record_id,
+            )
+            continue
+        if row["text_content"].strip() != document:
+            # 正文已经变更的索引不能继续当作有效检索命中。
+            logger.debug(
+                "[RAG:{}] 过滤记录 id={}：向量中的正文与 MySQL 不一致",
+                trace_id, message_record_id,
+            )
             continue
 
         messages.append({
+            "trace_id": trace_id,
+            "vector_id": vector_id,
+            "self_id": scope.self_id,
+            "message_type": scope.message_type,
+            "conversation_id": scope.conversation_id,
+            "source_table": (
+                "group_messages" if scope.message_type == "group" else "private_messages"
+            ),
             "message_record_id": row["id"],
+            "message_id": row["message_id"],
             "user_id": row["user_id"],
             "content": row["text_content"],
             "time": row["time"],
             "direction": row["direction"],
+            "vector_distance": distance,
+            "retrieval_rank": rank,
         })
-    return messages 
+    if config.rag_rerank_enabled and messages:
+        try:
+            messages = await rerank_messages(query, messages)
+        except Exception:
+            logger.exception("[RAG:{}] 重排失败，保留向量召回顺序", trace_id)
+        else:
+            logger.info(
+                "[RAG:{}] 重排完成：{} 条候选，最多返回 {} 条",
+                trace_id, len(messages), top_k,
+            )
+    elif not config.rag_rerank_enabled:
+        logger.debug("[RAG:{}] 重排未启用，保留向量召回顺序", trace_id)
+
+    final_messages = messages[:top_k]
+    for final_rank, item in enumerate(final_messages, start=1):
+        logger.debug(
+            "[RAG:{}] 最终第{}名 vector_id={} table={} conversation={} "
+            "record_id={} qq_message_id={} sender={} time={} "
+            "原召回排名={} distance={} rerank_score={} 正文预览={}",
+            trace_id,
+            final_rank,
+            item["vector_id"],
+            item["source_table"],
+            item["conversation_id"],
+            item["message_record_id"],
+            item["message_id"],
+            item["user_id"],
+            item["time"],
+            item["retrieval_rank"],
+            item["vector_distance"],
+            item.get("rerank_score"),
+            item["content"][:80],
+        )
+    logger.info(
+        "[RAG:{}] 检索完成：召回 {} 条，有效 {} 条，返回 {} 条",
+        trace_id, len(metadata_group[0]), len(messages), len(final_messages),
+    )
+    return final_messages

@@ -1,4 +1,4 @@
-"""将 MySQL 的近期收发记录整理成模型上下文；群内所有成员共享。"""
+"""将近期收发记录整理成上下文；优先使用 Redis，缺失时回查 MySQL。"""
 
 import json
 from datetime import datetime, timezone

@@ -12,6 +12,7 @@ from nonebot.message import event_preprocessor
 
 from ..chroma.messages import upsert_message
 from ..schemas import ConversationScope
+from ..redis.messages import update_recent_messages
 from .connection import mysql_pool
 from .conversations import get_or_create_conversation
 
@@ -109,13 +110,16 @@ async def _save_message(
         raise RuntimeError("消息保存后未找到内部 ID")
     record_id = int(record_id)
 
+    scope = ConversationScope(
+        self_id=values["self_id"], conversation_id=conversation_id,
+        message_type=message_type,
+    )
+    await update_recent_messages(scope, target_id, record_id)
+
     # SQL 已提交；向量失败不能把发送成功或 SQL 成功误判为失败。
     try:
         indexed = await upsert_message(
-            scope=ConversationScope(
-                self_id=values["self_id"], conversation_id=conversation_id,
-                message_type=message_type,
-            ),
+            scope=scope,
             message_record_id=record_id, content=values["text_content"],
             user_id=values["user_id"], time=values["time"],
         )

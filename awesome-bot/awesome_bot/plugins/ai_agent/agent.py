@@ -1,11 +1,10 @@
 import asyncio
 import json
 from weakref import WeakValueDictionary
-
+from nonebot import Bot
 from nonebot import get_plugin_config, logger, on_message
 from nonebot.adapters.onebot.v11 import GroupMessageEvent, MessageEvent
 from nonebot.compat import model_dump
-from nonebot.rule import to_me
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageParam
 from typing import cast
@@ -19,18 +18,45 @@ config = get_plugin_config(Config)
 client = AsyncOpenAI(api_key=config.chat_api_key, base_url=config.chat_base_url)
 # 同一群／私聊串行回答，成功发送及保存后，下个问题才能继续读取历史。
 _conversation_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
-chat = on_message(rule=to_me(), priority=99, block=True)
+chat = on_message(priority=99, block=True)
+_pending_groups: dict[str, object] = {}
+_batch_started: dict[str, float] = {}
 
 
 @chat.handle()
-async def handle_chat(event: MessageEvent):
+async def handle_chat(bot: Bot, event: MessageEvent):
     if str(event.user_id) == str(event.self_id):
-        return  # 自身消息可以记录，但不要触发机器人回复自己。
+        return
+
     group = isinstance(event, GroupMessageEvent)
     target_id = event.group_id if group else event.user_id
     key = f"{event.self_id}:{event.message_type}:{target_id}"
+
+    ticket = object()
+
+    if group:
+        loop = asyncio.get_running_loop()
+        now = loop.time()
+
+        # 新消息替换旧消息的处理资格。
+        # 之前的消息已经入库，稍后由 load_history 一起读取。
+        _pending_groups[key] = ticket
+        started = _batch_started.setdefault(key, now)
+
+        # 等待 5 秒；一批消息最多积攒 25 秒。
+        delay = max(0.0, min(5.0, started + 25.0 - now))
+        await asyncio.sleep(delay)
+
     lock = _conversation_locks.setdefault(key, asyncio.Lock())
+
     async with lock:
+        # 等待期间有更新的消息，本次就不用处理了。
+        if group and _pending_groups.get(key) is not ticket:
+            return
+
+        if group:
+            # 下一批消息重新计算最长等待时间。
+            _batch_started.pop(key, None)
         try:
             history = await load_history(
                 event, config.chat_history_limit, config.chat_history_max_chars,
@@ -74,8 +100,5 @@ async def handle_chat(event: MessageEvent):
         except Exception:
             logger.exception("聊天或记忆检索失败")
             text = "聊天暂时出了点问题，等会儿再试试。"
-
-        # send 成功后 db_storage 的 API 回调会保存回复，不重复手动入库。
-        # 发送异常不混入模型异常处理，避免再发送一条造成重复。
         await chat.send(text)
     await chat.finish()

@@ -21,6 +21,7 @@ dependencies = [
     "nonebot2[fastapi]>=2.5.0",
     "openai>=3.40.0",
     "pymongo>=4.9,<5",
+    "redis>=8.1.0",
     "sentence-transformers>=5,<6",
     "torch>=2.6,<3",
 ]

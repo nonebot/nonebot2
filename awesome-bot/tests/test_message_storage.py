@@ -29,6 +29,9 @@ sys.modules[connection.__name__] = connection
 vector_module = types.ModuleType('_message_subject.chroma.messages')
 vector_module.upsert_message = AsyncMock(return_value=True)
 sys.modules[vector_module.__name__] = vector_module
+cache_module = types.ModuleType('_message_subject.redis.messages')
+cache_module.update_recent_messages = AsyncMock()
+sys.modules[cache_module.__name__] = cache_module
 with patch('nonebot.message.event_preprocessor', side_effect=lambda fn: fn), \
         patch.object(Bot, 'on_called_api', side_effect=lambda fn: fn):
     messages = importlib.import_module('_message_subject.mysql.messages')
@@ -59,10 +62,12 @@ class MessageTests(unittest.IsolatedAsyncioTestCase):
                          fetch_val=AsyncMock(return_value=77), fetch_all=AsyncMock(return_value=[]))
         self.conversation = AsyncMock(return_value=10)
         self.index = AsyncMock(return_value=True)
+        self.cache_update = AsyncMock()
         self.patches = [patch.object(messages, 'mysql_pool', self.pool),
                         patch.object(queries, 'mysql_pool', self.pool),
                         patch.object(messages, 'get_or_create_conversation', self.conversation),
-                        patch.object(messages, 'upsert_message', self.index)]
+                        patch.object(messages, 'upsert_message', self.index),
+                        patch.object(messages, 'update_recent_messages', self.cache_update)]
         for p in self.patches:
             p.start()
         self.bot = Mock(spec=Bot)
@@ -88,6 +93,9 @@ class MessageTests(unittest.IsolatedAsyncioTestCase):
                          ('111', '999', 'outgoing'))
         self.assertEqual(self.conversation.await_args_list[0], self.conversation.await_args_list[1])
         self.assertEqual(self.index.await_count, 2)
+        self.assertEqual(self.cache_update.await_count, 2)
+        self.assertTrue(all(call.args[1:] == ('111', 77)
+                            for call in self.cache_update.await_args_list))
         self.assertEqual(self.saved()['time'], 1700000001)
 
     async def test_group_members_and_bot_share_conversation(self):
@@ -101,6 +109,9 @@ class MessageTests(unittest.IsolatedAsyncioTestCase):
                          ['111', '222', '999'])
         self.assertTrue(all(c.kwargs['values']['group_id'] == '555'
                             for c in self.pool.execute.call_args_list))
+        self.assertEqual(self.cache_update.await_count, 3)
+        self.assertTrue(all(call.args[1:] == ('555', 77)
+                            for call in self.cache_update.await_args_list))
 
     async def test_preserves_original_at_reply_and_full_sender(self):
         incoming = event('group')
@@ -144,6 +155,13 @@ class MessageTests(unittest.IsolatedAsyncioTestCase):
         await messages.handle_message(event())
         self.pool.execute.assert_awaited_once()
         self.pool.fetch_val.assert_awaited_once()
+        self.cache_update.assert_awaited_once()
+
+    async def test_sql_failure_does_not_update_cache_or_vector(self):
+        self.pool.execute.side_effect = RuntimeError('SQL unavailable')
+        await messages.handle_message(event())
+        self.cache_update.assert_not_awaited()
+        self.index.assert_not_awaited()
 
     async def test_queries_select_whole_group_and_private_peer(self):
         self.pool.fetch_all.return_value = [{'id': 2}, {'id': 1}]

@@ -35,7 +35,7 @@ async def upsert_memory(scope: ConversationScope, memory_id: int, content: str) 
 
 
 async def search_memories(
-    scope: ConversationScope, query: str, top_k: int = 5,
+    scope: ConversationScope, query: str, top_k: int = 10,
 ) -> list[MemoryHit]:
     if not isinstance(query, str) or not query.strip():
         raise ValueError("检索内容不能为空")
