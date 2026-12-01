@@ -37,6 +37,7 @@ toc_max_heading_level: 2
 
 ### 🍻 插件发布
 
+- Plugin: 天气战士 [@noneflow](https://github.com/noneflow) ([#4235](https://github.com/nonebot/nonebot2/pull/4235))
 - Plugin: nonebot-plugin-pixiv-dl [@noneflow](https://github.com/noneflow) ([#4211](https://github.com/nonebot/nonebot2/pull/4211))
 - Plugin: 回声洞 [@noneflow](https://github.com/noneflow) ([#4189](https://github.com/nonebot/nonebot2/pull/4189))
 - Plugin: YRR_运势 [@noneflow](https://github.com/noneflow) ([#4252](https://github.com/nonebot/nonebot2/pull/4252))
