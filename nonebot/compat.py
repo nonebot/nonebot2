@@ -27,16 +27,23 @@ from typing import (
 )
 from typing_extensions import is_typeddict
 
-from pydantic import BaseModel, Field, GetCoreSchemaHandler
-from pydantic import ConfigDict as ConfigDict
-from pydantic import TypeAdapter as TypeAdapter
-from pydantic import field_validator as field_validator
-from pydantic import model_validator as model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    GetCoreSchemaHandler,
+    TypeAdapter,
+    field_validator,
+    model_validator,
+)
 from pydantic._internal._repr import display_as_type
 from pydantic.fields import FieldInfo as BaseFieldInfo
-from pydantic_core import CoreSchema, core_schema
-from pydantic_core import PydanticUndefined as PydanticUndefined
-from pydantic_core import PydanticUndefinedType as PydanticUndefinedType
+from pydantic_core import (
+    CoreSchema,
+    PydanticUndefined,
+    PydanticUndefinedType,
+    core_schema,
+)
 
 from nonebot.typing import origin_is_annotated
 
