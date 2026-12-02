@@ -25,7 +25,6 @@ from typing_extensions import override
 
 from pydantic import BaseModel
 
-from nonebot.compat import model_dump, type_validate_python
 from nonebot.config import Config as NoneBotConfig
 from nonebot.config import Env
 from nonebot.drivers import ASGIMixin, HTTPServerSetup, WebSocketServerSetup
@@ -91,7 +90,7 @@ class Driver(BaseDriver, ASGIMixin):
     def __init__(self, env: Env, config: NoneBotConfig):
         super().__init__(env, config)
 
-        self.fastapi_config: Config = type_validate_python(Config, model_dump(config))
+        self.fastapi_config: Config = Config.model_validate(config.model_dump())
 
         self._server_app = FastAPI(
             lifespan=self._lifespan_manager,
