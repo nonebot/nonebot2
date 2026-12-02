@@ -21,5 +21,3 @@ rules =
   "sys_platform != 'win32'": py-win32
   "sys_platform != 'linux'": py-linux
   "sys_platform != 'darwin'": py-darwin
-  "package_version('pydantic') < (2,)": pydantic-v2
-  "package_version('pydantic') >= (2,)": pydantic-v1

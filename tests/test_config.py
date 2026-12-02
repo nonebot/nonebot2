@@ -3,7 +3,7 @@ from typing import TYPE_CHECKING
 from pydantic import BaseModel, Field
 import pytest
 
-from nonebot.compat import PYDANTIC_V2, LegacyUnionField
+from nonebot.compat import LegacyUnionField
 from nonebot.config import DOTENV_TYPE, BaseSettings, SettingsConfig, SettingsError
 
 
@@ -19,17 +19,9 @@ class Example(BaseSettings):
         _env_file: DOTENV_TYPE | None = ".env", ".env.example"
         _env_nested_delimiter: str | None = "__"
 
-    if PYDANTIC_V2:
-        model_config = SettingsConfig(
-            env_file=(".env", ".env.example"), env_nested_delimiter="__"
-        )
-    else:
-
-        class Config(  # pyright: ignore[reportIncompatibleVariableOverride]
-            SettingsConfig
-        ):
-            env_file = ".env", ".env.example"
-            env_nested_delimiter = "__"
+    model_config = SettingsConfig(
+        env_file=(".env", ".env.example"), env_nested_delimiter="__"
+    )
 
     simple: str = ""
     int_str: int | str = LegacyUnionField(default="")
@@ -42,14 +34,7 @@ class Example(BaseSettings):
 
 
 class ExampleWithoutDelimiter(Example):
-    if PYDANTIC_V2:
-        model_config = SettingsConfig(env_nested_delimiter=None)
-    else:
-
-        class Config(  # pyright: ignore[reportIncompatibleVariableOverride]
-            SettingsConfig
-        ):
-            env_nested_delimiter = None
+    model_config = SettingsConfig(env_nested_delimiter=None)
 
 
 def test_config_no_env():
