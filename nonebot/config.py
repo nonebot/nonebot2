@@ -23,12 +23,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeAlias, get_args, get_origin
 
 from dotenv import dotenv_values
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic.networks import IPvAnyAddress
 
 from nonebot.compat import (
-    PYDANTIC_V2,
-    ConfigDict,
     LegacyUnionField,
     ModelField,
     PydanticUndefined,
@@ -285,21 +283,11 @@ class DotEnvSettingsSource(BaseSettingsSource):
         return d
 
 
-if PYDANTIC_V2:  # pragma: pydantic-v2
-
-    class SettingsConfig(ConfigDict, total=False):
-        env_file: DOTENV_TYPE | None
-        env_file_encoding: str
-        case_sensitive: bool
-        env_nested_delimiter: str | None
-
-else:  # pragma: pydantic-v1
-
-    class SettingsConfig(ConfigDict):
-        env_file: DOTENV_TYPE | None
-        env_file_encoding: str
-        case_sensitive: bool
-        env_nested_delimiter: str | None
+class SettingsConfig(ConfigDict, total=False):
+    env_file: DOTENV_TYPE | None
+    env_file_encoding: str
+    case_sensitive: bool
+    env_nested_delimiter: str | None
 
 
 class BaseSettings(BaseModel):
@@ -308,22 +296,13 @@ class BaseSettings(BaseModel):
         def __getattr__(self, name: str) -> Any:  # pragma: no cover
             return self.__dict__.get(name)
 
-    if PYDANTIC_V2:  # pragma: pydantic-v2
-        model_config = SettingsConfig(
-            extra="allow",
-            env_file=".env",
-            env_file_encoding="utf-8",
-            case_sensitive=False,
-            env_nested_delimiter="__",
-        )
-    else:  # pragma: pydantic-v1
-
-        class Config(SettingsConfig):
-            extra = "allow"  # type: ignore
-            env_file = ".env"
-            env_file_encoding = "utf-8"
-            case_sensitive = False
-            env_nested_delimiter = "__"
+    model_config = SettingsConfig(
+        extra="allow",
+        env_file=".env",
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        env_nested_delimiter="__",
+    )
 
     def __init__(
         __settings_self__,  # pyright: ignore[reportSelfClsParameterName]
@@ -488,14 +467,7 @@ class Config(BaseSettings):
     # custom configs can be assigned during nonebot.init
     # or from env file using json loads
 
-    if PYDANTIC_V2:  # pragma: pydantic-v2
-        model_config = SettingsConfig(env_file=(".env", ".env.prod"))
-    else:  # pragma: pydantic-v1
-
-        class Config(  # pyright: ignore[reportIncompatibleVariableOverride]
-            SettingsConfig
-        ):
-            env_file = ".env", ".env.prod"
+    model_config = SettingsConfig(env_file=(".env", ".env.prod"))
 
 
 __autodoc__ = {
