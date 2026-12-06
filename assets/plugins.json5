@@ -11882,4 +11882,291 @@
     ],
     "is_official": false
   },
+  {
+    "module_name": "nonebot_plugin_github_release",
+    "project_link": "nonebot-plugin-github-release",
+    "author_id": 102937666,
+    "tags": [
+      {
+        "label": "github",
+        "color": "#ea5252"
+      },
+      {
+        "label": "release",
+        "color": "#6a8bf4"
+      }
+    ],
+    "is_official": false
+  },
+  {
+    "module_name": "nonebot_plugin_botui",
+    "project_link": "nonebot-plugin-botui",
+    "author_id": 90964775,
+    "tags": [
+      {
+        "label": "Bot",
+        "color": "#ea5252"
+      },
+      {
+        "label": "WebUI",
+        "color": "#5285ea"
+      },
+      {
+        "label": "QQ",
+        "color": "#ea52da"
+      }
+    ],
+    "is_official": false
+  },
+  {
+    "module_name": "nonebot_plugin_lsay",
+    "project_link": "nonebot-plugin-lsay",
+    "author_id": 91947491,
+    "tags": [
+      {
+        "label": "胡乱说",
+        "color": "#338f23"
+      },
+      {
+        "label": "乱说话",
+        "color": "#7dc970"
+      },
+      {
+        "label": "随机发言",
+        "color": "#b2ddaa"
+      }
+    ],
+    "is_official": false
+  },
+  {
+    "module_name": "nonebot_plugin_hsy",
+    "project_link": "nonebot-plugin-hsy",
+    "author_id": 91947491,
+    "tags": [
+      {
+        "label": "hsy",
+        "color": "#e80e0e"
+      },
+      {
+        "label": "sunset",
+        "color": "#f80f0f"
+      },
+      {
+        "label": "晚霞",
+        "color": "#f80f0f"
+      }
+    ],
+    "is_official": false
+  },
+  {
+    "module_name": "nonebot_plugin_ifollow",
+    "project_link": "nonebot-plugin-ifollow",
+    "author_id": 24908800,
+    "tags": [
+      {
+        "label": "bilibili",
+        "color": "#ea5252"
+      },
+      {
+        "label": "抖音",
+        "color": "#ea5252"
+      },
+      {
+        "label": "视频订阅",
+        "color": "#ea5252"
+      }
+    ],
+    "is_official": false
+  },
+  {
+    "module_name": "nonebot_plugin_parsehub",
+    "project_link": "nonebot-plugin-parsehub",
+    "author_id": 24908800,
+    "tags": [
+      {
+        "label": "视频解析",
+        "color": "#ea5252"
+      },
+      {
+        "label": "抖音",
+        "color": "#ea5252"
+      },
+      {
+        "label": "bilibili",
+        "color": "#ea5252"
+      }
+    ],
+    "is_official": false
+  },
+  {
+    "module_name": "nonebot_plugin_volt_toy",
+    "project_link": "nonebot-plugin-volt-toy",
+    "author_id": 162463571,
+    "tags": [
+      {
+        "label": "电",
+        "color": "#ffff00"
+      },
+      {
+        "label": "小游戏",
+        "color": "#00ff32"
+      }
+    ],
+    "is_official": false
+  },
+  {
+    "module_name": "nonebot_plugin_myom",
+    "project_link": "nonebot-plugin-myom",
+    "author_id": 115728836,
+    "tags": [
+      {
+        "label": "AI",
+        "color": "#ea5252"
+      },
+      {
+        "label": "Chatbot",
+        "color": "#52c7ea"
+      },
+      {
+        "label": "LLM",
+        "color": "#5dea52"
+      }
+    ],
+    "is_official": false
+  },
+  {
+    "module_name": "nonebot_plugin_number_meme",
+    "project_link": "nonebot-plugin-number-meme",
+    "author_id": 141153058,
+    "tags": [],
+    "is_official": false
+  },
+  {
+    "module_name": "nonebot_plugin_mortis_analysis",
+    "project_link": "nonebot-plugin-mortis-analysis",
+    "author_id": 192905674,
+    "tags": [
+      {
+        "label": "视频",
+        "color": "#56aa30"
+      },
+      {
+        "label": "bilibili",
+        "color": "#56aa30"
+      },
+      {
+        "label": "解析",
+        "color": "#56aa30"
+      }
+    ],
+    "is_official": false
+  },
+  {
+    "module_name": "nonebot_plugin_zhihu_parser",
+    "project_link": "nonebot-plugin-zhihu-parser",
+    "author_id": 69190444,
+    "tags": [
+      {
+        "label": "知乎",
+        "color": "#0084ff"
+      },
+      {
+        "label": "解析",
+        "color": "#ff5809"
+      }
+    ],
+    "is_official": false
+  },
+  {
+    "module_name": "nonebot_plugin_ccb",
+    "project_link": "nonebot-plugin-ccb",
+    "author_id": 46518540,
+    "tags": [
+      {
+        "label": "game",
+        "color": "#ea5252"
+      },
+      {
+        "label": "群聊小游戏",
+        "color": "#ea5252"
+      }
+    ],
+    "is_official": false
+  },
+  {
+    "module_name": "nonebot_plugin_yrr_fortune",
+    "project_link": "nonebot-plugin-yrr-fortune",
+    "author_id": 122205537,
+    "tags": [
+      {
+        "label": "运势",
+        "color": "#8d01e7"
+      },
+      {
+        "label": "今日运势",
+        "color": "#019ee7"
+      }
+    ],
+    "is_official": false
+  },
+  {
+    "module_name": "nonebot_plugin_cave",
+    "project_link": "nonebot-plugin-cave-rebuilt",
+    "author_id": 85006030,
+    "tags": [
+      {
+        "label": "投稿",
+        "color": "#ea5252"
+      },
+      {
+        "label": "娱乐",
+        "color": "#3b82f6"
+      }
+    ],
+    "is_official": false
+  },
+  {
+    "module_name": "nonebot_plugin_pixiv_dl",
+    "project_link": "nonebot-plugin-pixiv-dl",
+    "author_id": 105411098,
+    "tags": [
+      {
+        "label": "pixiv",
+        "color": "#202ed4"
+      }
+    ],
+    "is_official": false
+  },
+  {
+    "module_name": "nonebot_plugin_weather_fighter",
+    "project_link": "nonebot-plugin-weather-fighter",
+    "author_id": 172130062,
+    "tags": [
+      {
+        "label": "天气",
+        "color": "#ff0000"
+      },
+      {
+        "label": "game",
+        "color": "#00ecff"
+      },
+      {
+        "label": "股票",
+        "color": "#0dff00"
+      }
+    ],
+    "is_official": false
+  },
+  {
+    "module_name": "nonebot_plugin_acemusic",
+    "project_link": "nonebot-plugin-acemusic",
+    "author_id": 8678661,
+    "tags": [
+      {
+        "label": "音乐",
+        "color": "#ea5252"
+      }
+    ],
+    "is_official": false
+  },
 ]

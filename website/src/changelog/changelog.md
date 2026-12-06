@@ -7,6 +7,10 @@ toc_max_heading_level: 2
 
 ## 最近更新
 
+### 💥 破坏性变更
+
+- Remove: 移除 Python 3.10 支持 [@shoucandanghehe](https://github.com/shoucandanghehe) ([#4219](https://github.com/nonebot/nonebot2/pull/4219))
+
 ### 🚀 新功能
 
 - Feature: 为内置驱动器请求方法添加 `auto_redirects` 参数, 以便控制重定向行为 [@Ailitonia](https://github.com/Ailitonia) ([#4201](https://github.com/nonebot/nonebot2/pull/4201))
@@ -15,6 +19,7 @@ toc_max_heading_level: 2
 
 ### 🐛 Bug 修复
 
+- Fix: 支持带时区的 expire_time 过期判断 [@mayuriphad](https://github.com/mayuriphad) ([#4237](https://github.com/nonebot/nonebot2/pull/4237))
 - Fix: WebSocket 基类 typo [@MelodyYuuka](https://github.com/MelodyYuuka) ([#4095](https://github.com/nonebot/nonebot2/pull/4095))
 
 ### 📝 文档
@@ -26,12 +31,30 @@ toc_max_heading_level: 2
 
 ### 💫 杂项
 
+- CI: 测试矩阵加入 Python 3.14 与 3.15 [@he0119](https://github.com/he0119) ([#4263](https://github.com/nonebot/nonebot2/pull/4263))
 - CI: 用 pull_request 替代 pull_request_target [@he0119](https://github.com/he0119) ([#4140](https://github.com/nonebot/nonebot2/pull/4140))
 - Plugin: 修改插件 algo 信息 [@Tabris-ZX](https://github.com/Tabris-ZX) ([#4100](https://github.com/nonebot/nonebot2/pull/4100))
 - CI: 移除 Pull Request Target 触发器 [@StarHeartHunt](https://github.com/StarHeartHunt) ([#3946](https://github.com/nonebot/nonebot2/pull/3946))
 
 ### 🍻 插件发布
 
+- Plugin: Ace 媒体创作助手 [@noneflow](https://github.com/noneflow) ([#4258](https://github.com/nonebot/nonebot2/pull/4258))
+- Plugin: 天气战士 [@noneflow](https://github.com/noneflow) ([#4235](https://github.com/nonebot/nonebot2/pull/4235))
+- Plugin: nonebot-plugin-pixiv-dl [@noneflow](https://github.com/noneflow) ([#4211](https://github.com/nonebot/nonebot2/pull/4211))
+- Plugin: 回声洞 [@noneflow](https://github.com/noneflow) ([#4189](https://github.com/nonebot/nonebot2/pull/4189))
+- Plugin: YRR_运势 [@noneflow](https://github.com/noneflow) ([#4252](https://github.com/nonebot/nonebot2/pull/4252))
+- Plugin: ccb [@noneflow](https://github.com/noneflow) ([#4248](https://github.com/nonebot/nonebot2/pull/4248))
+- Plugin: 知乎解析 [@noneflow](https://github.com/noneflow) ([#4231](https://github.com/nonebot/nonebot2/pull/4231))
+- Plugin: 小睦解析 [@noneflow](https://github.com/noneflow) ([#4241](https://github.com/nonebot/nonebot2/pull/4241))
+- Plugin: 数字论证计算器 [@noneflow](https://github.com/noneflow) ([#4239](https://github.com/nonebot/nonebot2/pull/4239))
+- Plugin: AI 群友（MYOM） [@noneflow](https://github.com/noneflow) ([#4233](https://github.com/nonebot/nonebot2/pull/4233))
+- Plugin: Volt-Toy 电击群友 [@noneflow](https://github.com/noneflow) ([#4226](https://github.com/nonebot/nonebot2/pull/4226))
+- Plugin: 轻量、异步、开箱即用的社交媒体聚合解析插件 [@noneflow](https://github.com/noneflow) ([#4224](https://github.com/nonebot/nonebot2/pull/4224))
+- Plugin: 爱播作者订阅 [@noneflow](https://github.com/noneflow) ([#4222](https://github.com/nonebot/nonebot2/pull/4222))
+- Plugin: 火烧云 [@noneflow](https://github.com/noneflow) ([#4163](https://github.com/nonebot/nonebot2/pull/4163))
+- Plugin: 胡乱说 [@noneflow](https://github.com/noneflow) ([#4168](https://github.com/nonebot/nonebot2/pull/4168))
+- Plugin: BotUI 控制台 [@noneflow](https://github.com/noneflow) ([#4213](https://github.com/nonebot/nonebot2/pull/4213))
+- Plugin: GitHub 发布推送 [@noneflow](https://github.com/noneflow) ([#4187](https://github.com/nonebot/nonebot2/pull/4187))
 - Plugin: Agent Chat [@noneflow](https://github.com/noneflow) ([#4216](https://github.com/nonebot/nonebot2/pull/4216))
 - Plugin: 改群名 [@noneflow](https://github.com/noneflow) ([#4205](https://github.com/nonebot/nonebot2/pull/4205))
 - Plugin: Status-Zmd [@noneflow](https://github.com/noneflow) ([#4197](https://github.com/nonebot/nonebot2/pull/4197))
