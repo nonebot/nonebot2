@@ -46,7 +46,7 @@ async def upsert_message(
 async def search_messages(
     scope: ConversationScope,
     query: str,
-    top_k: int = 40,
+    top_k: int = 10,
 ):
     query = query.strip()
     if not query:

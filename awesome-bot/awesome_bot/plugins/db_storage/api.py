@@ -8,16 +8,15 @@ from uuid import uuid4
 
 from nonebot import get_plugin_config, logger
 
-from .config import Config
-from .chroma.reranking import rerank_messages
 from .chroma.memories import delete_memory as delete_memory_index
 from .chroma.memories import search_memories as search_index
 from .chroma.memories import upsert_memory
-from .mysql.connection import mysql_pool
-from .schemas import ConversationScope, MemoryHit
 from .chroma.messages import search_messages
+from .config import Config
+from .mysql.connection import mysql_pool
 from .mysql.queries import get_message_by_id as get_message_by_id_mysql
 from .redis.messages import get_recent_messages
+from .schemas import ConversationScope, MemoryHit
 
 config = get_plugin_config(Config)
 
@@ -73,7 +72,7 @@ async def search_chat_messages(
     query: str,
     top_k: int | None = None,
 ) -> list[dict]:
-    """向量召回候选，验证 SQL 原文后重排，最多返回 top_k 条。"""
+    """召回最多 10 条候选，按向量顺序返回通过 MySQL 校验的消息。"""
     trace_id = uuid4().hex[:12]
     logger.debug(
         "[RAG:{}] 开始检索 query={} scope={}",
@@ -84,17 +83,16 @@ async def search_chat_messages(
     top_k = config.rag_top_k if top_k is None else top_k
     if type(top_k) is not int or not 1 <= top_k <= 20:
         raise ValueError("top_k 必须是 1 到 20 的整数")
-    result = await search_messages(
-        scope=scope, query=query, top_k=max(top_k, config.rag_recall_limit),
-    )
+    top_k = min(top_k, 10)
+    result = await search_messages(scope=scope, query=query, top_k=top_k)
     logger.debug(
         "[RAG:{}] 向量召回 ids={} distances={}",
         trace_id,
         result.get("ids"),
         result.get("distances"),
     )
-    metadata_group = result.get("metadatas")
-    if not metadata_group:
+    metadatas = (result.get("metadatas") or [[]])[0][:top_k]
+    if not metadatas:
         logger.info("[RAG:{}] 检索完成：无候选，返回 0 条", trace_id)
         return []
     vector_ids = (result.get("ids") or [[]])[0]
@@ -103,7 +101,7 @@ async def search_chat_messages(
     messages = []
     seen = set()
     for rank, (metadata, document, distance) in enumerate(
-        zip(metadata_group[0], documents, distances), start=1,
+        zip(metadatas, documents, distances), start=1,
     ):
         vector_id = vector_ids[rank - 1] if rank <= len(vector_ids) else None
         if not metadata or metadata.get("record_type") != "message":
@@ -160,25 +158,11 @@ async def search_chat_messages(
             "vector_distance": distance,
             "retrieval_rank": rank,
         })
-    if config.rag_rerank_enabled and messages:
-        try:
-            messages = await rerank_messages(query, messages)
-        except Exception:
-            logger.exception("[RAG:{}] 重排失败，保留向量召回顺序", trace_id)
-        else:
-            logger.info(
-                "[RAG:{}] 重排完成：{} 条候选，最多返回 {} 条",
-                trace_id, len(messages), top_k,
-            )
-    elif not config.rag_rerank_enabled:
-        logger.debug("[RAG:{}] 重排未启用，保留向量召回顺序", trace_id)
-
-    final_messages = messages[:top_k]
-    for final_rank, item in enumerate(final_messages, start=1):
+    for final_rank, item in enumerate(messages, start=1):
         logger.debug(
             "[RAG:{}] 最终第{}名 vector_id={} table={} conversation={} "
             "record_id={} qq_message_id={} sender={} time={} "
-            "原召回排名={} distance={} rerank_score={} 正文预览={}",
+            "原召回排名={} distance={} 正文预览={}",
             trace_id,
             final_rank,
             item["vector_id"],
@@ -190,11 +174,10 @@ async def search_chat_messages(
             item["time"],
             item["retrieval_rank"],
             item["vector_distance"],
-            item.get("rerank_score"),
             item["content"][:80],
         )
     logger.info(
-        "[RAG:{}] 检索完成：召回 {} 条，有效 {} 条，返回 {} 条",
-        trace_id, len(metadata_group[0]), len(messages), len(final_messages),
+        "[RAG:{}] 检索完成：召回 {} 条，返回 {} 条",
+        trace_id, len(metadatas), len(messages),
     )
-    return final_messages
+    return messages

@@ -21,7 +21,3 @@ class Config(BaseModel):
     embedding_cpu_threads: int
     embedding_query_prefix: str
     rag_top_k: int = Field(default=10, ge=1, le=20)
-    rag_recall_limit: int = Field(default=40, ge=1, le=100)
-    rag_rerank_enabled: bool = True
-    rag_rerank_model_path: Path | None = None
-    rag_rerank_batch_size: int = Field(default=4, ge=1, le=32)

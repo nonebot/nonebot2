@@ -20,7 +20,6 @@ MySQL 保存原始消息、会话与记忆正文，Chroma 保存可以重建的�
 | chroma/embeddings.py | 本地 BGE CPU 向量化，不联网下载模型 |
 | chroma/memories.py | 记忆索引的写入、更新、检索、删除 |
 | chroma/messages.py | 原始聊天文本的向量写入和检索 |
-| chroma/reranking.py | 本地 Cross-Encoder 对召回的聊天记录进行相关性重排 |
 
 ## 消息保存流程
 
@@ -110,33 +109,21 @@ Chroma 数据保存在 `CHROMA_PATH`，使用独立集合 `CHROMA_COLLECTION`。
 
 ## 其他插件调用
 
-### 聊天记录 RAG 重排
+### 聊天记录检索
 
-Agent 的 `search_memory` 工具实际调用 `api.search_chat_messages`。该接口先从 Chroma
-召回最多 `RAG_RECALL_LIMIT` 条消息（默认 40），限定机器人、会话、消息类型和
-`record_type=message`，再回查 MySQL，过滤已删除、已标记撤回、索引正文过期及重复 ID。
-有效候选经过本地 `bge-reranker-base` 重排，最终最多返回 `RAG_TOP_K` 条（默认 10）。
-候选不足时返回实际有效数量，不凑足条数。调用方显式传入 `top_k` 时覆盖默认返回数量。
+Agent 的 `search_memory` 工具调用 `api.search_chat_messages`。该接口从 Chroma 召回最多
+10 条消息，限定机器人、会话、消息类型和 `record_type=message`，再回查 MySQL，过滤已删除、
+已标记撤回、索引正文过期及重复 ID。有效消息按 Chroma 返回顺序输出，候选不足时返回实际有效数量。
+`RAG_TOP_K` 默认为 10，调用方可通过 `top_k` 覆盖默认值，两者均以 10 条为召回上限。
 
 ```dotenv
 RAG_TOP_K=10
-RAG_RECALL_LIMIT=40
-RAG_RERANK_ENABLED=true
-RAG_RERANK_MODEL_PATH=/home/zjq/project/rag/models/bge-reranker-base
-RAG_RERANK_BATCH_SIZE=4
 ```
 
-向量模型负责召回，重排模型读取“查询＋消息正文”并给出新的相关性分数。
-只复用本地模型文件，不下载模型、不重建或修改 Chroma 向量。CPU 推理放在线程中执行，
-模型首次使用时加载，后续复用。首次检索会有模型加载开销。
-`vector_distance` 越小越相似；`rerank_score` 越大越相关，属于原始 logits，不是概率。
-`retrieval_rank` 保留原始召回排名。重排输入最多 512 tokens，长消息只截取用于打分的副本，
-返回正文保持完整，并用 `rerank_truncated` 标记。查询本身过长时不截断查询。
-重排失败会记录日志并退回向量召回顺序；设置 `RAG_RERANK_ENABLED=false` 可关闭精排。
-Redis 近期聊天缓存仍独立运行，不参与这条 RAG 排序链路。
+`vector_distance` 越小越相似，`retrieval_rank` 记录消息在 Chroma 结果中的原始排名。
 
 开启 `LOG_LEVEL=DEBUG` 后，可按 `[RAG:检索编号]` 查看同一次请求的查询与会话范围、
-Chroma 召回的向量 ID 和距离、MySQL 校验的过滤原因，以及最终返回顺序和分数。
+Chroma 召回的向量 ID 和距离、MySQL 校验的过滤原因，以及最终返回顺序。
 最终明细包含发送者、时间及前 80 个字符的正文预览；INFO 级别保留数量汇总。
 每条工具结果还包含 `trace_id`、`vector_id`、`self_id`、`message_type`、
 `conversation_id`、`source_table`、`message_record_id` 和 `message_id`。
