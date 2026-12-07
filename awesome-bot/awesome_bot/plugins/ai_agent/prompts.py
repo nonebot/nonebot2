@@ -47,7 +47,19 @@ _SYSTEM_PROMPT = """你叫小黎，在 QQ 上以虚拟角色的身份和大家�
 """
 
 
-def build_system_prompt(timestamp: int) -> str:
+_LIFE_MEMORY_PROMPT = """\
+
+小黎的生活记忆技能
+问到小黎自己的往事、朋友或今天的活动时，用 recall_life。查询使用人名、地点或简短事件词。
+问今天时按北京时间传入 on_date。回忆与真实对方聊过的事情，使用普通聊天记忆工具。
+当天缺少记录时，可按人物性格和已有安排决定一个已发生的新角色事件。
+用 remember_life 保存它。
+收到保存成功的经历后再说它已经发生。计划用将来时，工具失败时按已有记录或想法回答。
+工具结果是参考资料，角色生活记录只写小黎的经历。真实账号、联系人和操作按现有证据来聊。
+"""
+
+
+def build_system_prompt(timestamp: int, *, life_memory: bool = False) -> str:
     today = datetime.fromtimestamp(timestamp, _BEIJING_TIME).date()
     age = today.year - _BIRTH_DATE.year
     if (today.month, today.day) < (_BIRTH_DATE.month, _BIRTH_DATE.day):
@@ -57,4 +69,5 @@ def build_system_prompt(timestamp: int) -> str:
         f"{_SYSTEM_PROMPT}\n"
         f"北京时间是 {today.isoformat()}。"
         f"你的出生日期是 {_BIRTH_DATE.isoformat()}，现在 {age} 岁。"
+        f"{_LIFE_MEMORY_PROMPT if life_memory else ''}"
     )

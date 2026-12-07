@@ -17,6 +17,8 @@ from openai.types.chat import ChatCompletionMessageParam
 from .config import Config
 from .long_term import queue_private_messages
 from .memory import format_user_message, load_history
+from .persona_memory import PERSONA_TOOL_NAMES, PERSONA_TOOLS, use_persona_memory
+from .persona_memory import config as persona_config
 from .prompts import build_system_prompt
 from .tools import TOOLS, search_chat_messages, search_memory
 
@@ -67,6 +69,54 @@ async def _collect_messages(
         _pending_messages.pop(key)
 
 
+async def _answer(
+    messages: list[ChatCompletionMessageParam], event: MessageEvent,
+) -> str | None:
+    persona_enabled = bool(persona_config.muse_api_token)
+    tools = TOOLS + PERSONA_TOOLS if persona_enabled else TOOLS
+    chat_searches = {"search_memory": search_memory, "search_chat_history": search_chat_messages}
+    tool_choice = "auto"
+    for turn in range(3):
+        response = await client.chat.completions.create(
+            model=config.chat_model, messages=messages, tools=tools, tool_choice=tool_choice,
+        )
+        reply = response.choices[0].message
+        if not reply.tool_calls or tool_choice == "none":
+            return reply.content
+        messages.append(cast("ChatCompletionMessageParam", reply.model_dump(exclude_none=True)))
+        called = set()
+        for index, call in enumerate(reply.tool_calls):
+            if call.type != "function":
+                raise ValueError("模型请求了未知工具")
+            name = call.function.name
+            arguments = json.loads(call.function.arguments)
+            if not isinstance(arguments, dict):
+                raise ValueError("工具参数格式错误")
+            logger.info("模型请求调用工具：{}", name)
+            if name in chat_searches:
+                query = arguments.get("query")
+                if not isinstance(query, str) or not query.strip():
+                    raise ValueError("查询词必须是非空字符串")
+                result = await chat_searches[name](query=query.strip(), event=event)
+                results = json.loads(result)
+                logger.info(
+                    "检索返回 {} 条记忆、{} 条原始消息",
+                    len(results.get("memories", [])), len(results.get("messages", [])),
+                )
+            elif persona_enabled and name in PERSONA_TOOL_NAMES:
+                result = await use_persona_memory(name, arguments, event, f"{turn}:{index}")
+            else:
+                raise ValueError("模型请求了未知工具")
+            called.add(name)
+            messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
+        # 角色经历可先查再追加，普通聊天检索仍用一次工具回合。
+        follow_up = (
+            turn == 0 and "recall_life" in called and "remember_life" not in called
+        )
+        tool_choice = "auto" if follow_up else "none"
+    return None
+
+
 @chat.handle()
 async def handle_chat(bot: Bot, event: MessageEvent):
     if str(event.user_id) == str(event.self_id):
@@ -105,43 +155,13 @@ async def handle_chat(bot: Bot, event: MessageEvent):
                 for item in batch
             )
             messages: list[ChatCompletionMessageParam] = [
-                {"role": "system", "content": build_system_prompt(latest.time)},
+                {"role": "system", "content": build_system_prompt(
+                    latest.time, life_memory=bool(persona_config.muse_api_token),
+                )},
                 *history,
                 {"role": "user", "content": user_text},
             ]
-            response = await client.chat.completions.create(
-                model=config.chat_model, messages=messages, tools=TOOLS, tool_choice="auto",
-            )
-            reply = response.choices[0].message
-            if reply.tool_calls:
-                messages.append(cast(ChatCompletionMessageParam, reply.model_dump(exclude_none=True)))
-                for call in reply.tool_calls:
-                    if call.type != "function" or call.function.name not in {
-                        "search_memory", "search_chat_history",
-                    }:
-                        raise ValueError("模型请求了未知工具")
-                    arguments = json.loads(call.function.arguments)
-                    if not isinstance(arguments, dict):
-                        raise ValueError("工具参数格式错误")
-                    query = arguments.get("query")
-                    if not isinstance(query, str) or not query.strip():
-                        raise ValueError("查询词必须是非空字符串")
-                    logger.info(f"模型请求调用工具：{call.function.name}")
-                    search = (
-                        search_memory if call.function.name == "search_memory" else search_chat_messages
-                    )
-                    result = await search(query=query.strip(), event=latest)
-                    results = json.loads(result)
-                    logger.info(
-                        "检索返回 {} 条记忆、{} 条原始消息",
-                        len(results.get("memories", [])), len(results.get("messages", [])),
-                    )
-                    messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
-                response = await client.chat.completions.create(
-                    model=config.chat_model, messages=messages, tools=TOOLS, tool_choice="none",
-                )
-                reply = response.choices[0].message
-            text = reply.content
+            text = await _answer(messages, latest)
             if not text or not text.strip():
                 raise ValueError("模型没有返回文字。")
         except Exception:

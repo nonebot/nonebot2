@@ -64,6 +64,18 @@ xvfb-run -a "$HOME/Napcat/opt/QQ/qq" --no-sandbox
 
 向机器人发送 `/muse 你的任务` 提交任务，发送 `/muse status 任务ID` 查询进度，发送 `/muse resume` 恢复中断的轮次。执行代码、验证技能或迭代技能时，Muse 需要可用的 Docker 沙盒。技能、经验和任务状态由 Muse 保存。
 
+### 小黎的生活记忆
+
+小黎的经历保存在 [`skills/xiaoli-life`](skills/xiaoli-life/SKILL.md)。在 Muse 项目目录启动服务时，传入这个 Skill 的路径：
+
+```powershell
+uv run python server.py --persona-skill-dir 'D:\project\nonebot2\awesome-bot\skills\xiaoli-life'
+```
+
+NoneBot 使用已有的 `MUSE_API_URL` 和 `MUSE_API_TOKEN`。重启 NoneBot 后可以直接在 QQ 问「你和阿棠去南京那次怎么样」，这个查询不需要输入 `/muse`。也可以让小黎根据今天的安排决定并记下一件小事，再换同一账号的另一段会话问起它。
+
+旧经历从 Skill 的参考资料中读取。新增经历保存在 Muse 的 `data/api/persona-memory.sqlite3`，同一个机器人账号的群聊和私聊共享这些角色经历。实际 QQ 聊天历史和用户长期记忆继续按原会话查询。
+
 ## 私聊长期记忆
 
 在 QQ 私聊发送「记住我不喝咖啡」或 `/记住 我不喝咖啡`，机器人会返回记忆编号。
