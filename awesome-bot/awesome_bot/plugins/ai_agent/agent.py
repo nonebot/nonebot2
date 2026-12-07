@@ -28,9 +28,24 @@ client = AsyncOpenAI(api_key=config.chat_api_key, base_url=config.chat_base_url)
 install_life_schedule(client, config.chat_model)
 # 同一群／私聊串行回答，成功发送及保存后，下个问题才能继续读取历史。
 _conversation_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
-chat = on_message(priority=99, block=True)
 _QUIET_WINDOW = 0.8
 _MAX_GROUP_BATCH_WAIT = 10.0
+
+
+def _should_answer(event: MessageEvent) -> bool:
+    if isinstance(event, PrivateMessageEvent):
+        return True
+    if isinstance(event, GroupMessageEvent):
+        self_id = str(event.self_id)
+        # 适配器可能从处理后的消息移除了 @，原始消息会保留该消息段。
+        return any(
+            segment.type == "at" and str(segment.data.get("qq")) == self_id
+            for segment in event.original_message
+        )
+    return False
+
+
+chat = on_message(rule=_should_answer, priority=99, block=True)
 
 
 @dataclass
