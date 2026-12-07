@@ -1,7 +1,9 @@
 import asyncio
 import json
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from time import time
 from typing import cast
 from weakref import WeakValueDictionary
 
@@ -43,6 +45,7 @@ _conversation_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionar
 _group_requests: dict[str, int] = {}
 _QUIET_WINDOW = 0.8
 _GROUP_SILENCE = "<NO_REPLY>"
+_OPTIONAL_GROUP_REPLY_SECONDS = 5.0
 
 
 def _should_answer(event: MessageEvent) -> bool:
@@ -55,6 +58,22 @@ def _mentions_bot(event: GroupMessageEvent) -> bool:
         segment.type == "at" and str(segment.data.get("qq")) == str(event.self_id)
         for segment in event.original_message
     )
+
+
+def _remaining(deadline: float) -> float:
+    return max(0.0, deadline - asyncio.get_running_loop().time())
+
+
+@asynccontextmanager
+async def _reply_slot(lock: asyncio.Lock, deadline: float | None) -> AsyncIterator[None]:
+    if deadline is None:
+        await lock.acquire()
+    else:
+        await asyncio.wait_for(lock.acquire(), timeout=_remaining(deadline))
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 chat = on_message(rule=_should_answer, priority=99, block=True)
@@ -132,10 +151,11 @@ async def _answer(
         tools.extend(PERSONA_TOOLS)
     if isinstance(event, GroupMessageEvent):
         tools.append(MENTION_TOOL)
+    model_client = client.with_options(max_retries=0) if isinstance(event, GroupMessageEvent) else client
     mentions: list[int] = []
     tool_choice = "auto"
     for turn in range(3):
-        response = await client.chat.completions.create(
+        response = await model_client.chat.completions.create(
             model=config.chat_model,
             messages=messages,
             tools=tools,
@@ -245,15 +265,27 @@ async def handle_chat(bot: Bot, event: MessageEvent, state: T_State) -> None:
 
     latest = batch[-1]
     must_reply = not group or _mentions_bot(event)
+    deadline = None
     if group:
+        budget = config.group_reply_timeout_seconds
+        if not must_reply:
+            budget = min(budget, _OPTIONAL_GROUP_REPLY_SECONDS)
+        # OneBot 事件时间包含消息在适配器和入库阶段已经等待的时间。
+        age = max(0.0, time() - event.time)
+        deadline = asyncio.get_running_loop().time() + budget - age
+        if not _remaining(deadline):
+            logger.debug("群聊消息 {} 已过期，跳过回复", event.message_id)
+            return
         outstanding = _group_requests.get(key, 0)
         if not must_reply and outstanding:
             return
         _group_requests[key] = outstanding + 1
     lock = _conversation_locks.setdefault(key, asyncio.Lock())
 
+    stage = "排队"
     try:
-        async with lock:
+        async with _reply_slot(lock, deadline):
+            stage = "生成"
             mentions: list[int] = []
             try:
                 if group and not latest.get_plaintext().strip():
@@ -261,27 +293,47 @@ async def handle_chat(bot: Bot, event: MessageEvent, state: T_State) -> None:
                         return
                     text = "在呢，咋啦？"
                 else:
-                    text, mentions = await _reply_to_messages(
+                    response = _reply_to_messages(
                         bot, latest, batch, must_reply=must_reply,
                     )
+                    if deadline is None:
+                        text, mentions = await response
+                    else:
+                        text, mentions = await asyncio.wait_for(
+                            response, timeout=_remaining(deadline),
+                        )
                 if not text or not text.strip() or text.strip() == _GROUP_SILENCE:
                     if not must_reply:
                         return
                     raise ValueError("模型没有返回文字。")
-            except Exception:
+            except Exception as exc:
+                if deadline is not None and (
+                    isinstance(exc, asyncio.TimeoutError) or not _remaining(deadline)
+                ):
+                    raise asyncio.TimeoutError from exc
                 logger.exception("聊天或记忆检索失败")
                 if not must_reply:
                     return
                 text = "聊天暂时出了点问题，等会儿再试试。"
                 mentions = []
             if isinstance(latest, GroupMessageEvent):
+                stage = "发送"
+                assert deadline is not None
+                remaining = _remaining(deadline)
+                if not remaining:
+                    raise asyncio.TimeoutError
                 await bot.send(
                     latest,
                     reply_segments(text, mentions),
                     reply_message=should_quote_group_reply(latest, state),
+                    _timeout=remaining,
                 )
             else:
                 await chat.send(MessageSegment.text(text))
+    except asyncio.TimeoutError:
+        if deadline is None:
+            raise
+        logger.info("群聊消息 {} 在{}阶段超过回复时限", latest.message_id, stage)
     finally:
         if group:
             remaining = _group_requests[key] - 1
