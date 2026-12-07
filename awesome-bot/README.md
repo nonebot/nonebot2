@@ -76,6 +76,14 @@ xvfb-run -a "$HOME/Napcat/opt/QQ/qq" --no-sandbox
 
 `.env` 中的 `IMAGE_OCR_ENABLED` 默认开启，`IMAGE_OCR_TIMEOUT_SECONDS` 默认 4 秒。使用 Windows NapCat 即可尝试，无需填写额外密钥。拍摄场景、物体或颜色等画面信息需要视觉模型。聊天记录保留原始图片消息段。
 
+## QQ 表情和表情包
+
+小黎根据上下文决定是否选一个 QQ 内置表情或本地表情包。普通回复默认不带表情包。选中时可以和文字放在同一条消息里，也可以单独发送。
+
+将自己的图片放在 `awesome-bot/data/stickers/`，例如 `庆祝.gif`。文件名不含扩展名的部分就是可选择的名称。支持 PNG、GIF、JPEG 和 WebP，单个文件最多 3 MiB。
+
+收到表情时，机器人先读取 QQ 表情 ID 和 NapCat 提供的表情包名称。配置 `STICKER_VISION_MODEL` 后，正在回复的一轮可把一张未知图片送给指定的 OpenAI 兼容视觉模型理解，GIF 读取首帧。如果另填 `STICKER_VISION_BASE_URL`，同时填写该服务的 `STICKER_VISION_API_KEY`。识别超时或暂不可用时只使用已知标签。
+
 ## QQ 中使用 Muse-Autoskill
 
 在 `D:\project\agent-projects\muse_autoskill` 中运行 `uv run python server.py`，然后在 `awesome-bot` 目录启动或重启 `nb run`。两边的 `.env` 使用同一个 `MUSE_API_TOKEN`，在机器人侧用 `MUSE_ALLOWED_USERS` 配置可使用命令的 QQ 账号。

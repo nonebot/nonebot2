@@ -38,6 +38,16 @@ from .memory import format_user_message, load_history
 from .persona_memory import PERSONA_TOOL_NAMES, PERSONA_TOOLS, use_persona_memory
 from .persona_memory import config as persona_config
 from .prompts import build_system_prompt
+from .sticker_vision import describe_sticker
+from .stickers import (
+    STICKER_TOOL_NAME,
+    is_sticker,
+    media_hints,
+    needs_vision,
+    select_sticker,
+    sticker_catalog,
+    sticker_tool,
+)
 from .tools import TOOLS, search_memory
 from .voice import (
     VOICE_COMMAND,
@@ -158,20 +168,28 @@ async def _call_tool(
 
 
 async def _answer(
-    bot: Bot, messages: list[ChatCompletionMessageParam], event: MessageEvent,
-) -> tuple[str | None, list[int]]:
+    bot: Bot,
+    messages: list[ChatCompletionMessageParam],
+    event: MessageEvent,
+    *,
+    allow_sticker: bool,
+) -> tuple[str | None, list[int], MessageSegment | None]:
     persona_enabled = bool(persona_config.muse_api_token)
     tools = list(TOOLS)
     if persona_enabled:
         tools.extend(PERSONA_TOOLS)
     if isinstance(event, GroupMessageEvent):
         tools.append(MENTION_TOOL)
+    catalog = sticker_catalog() if allow_sticker else {}
+    if catalog:
+        tools.append(sticker_tool(catalog))
     model_client = (
         client.with_options(max_retries=0)
         if isinstance(event, GroupMessageEvent)
         else client
     )
     mentions: list[int] = []
+    sticker = None
     tool_choice = "auto"
     for turn in range(3):
         response = await model_client.chat.completions.create(
@@ -182,7 +200,7 @@ async def _answer(
         )
         reply = response.choices[0].message
         if not reply.tool_calls or tool_choice == "none":
-            return reply.content, mentions
+            return reply.content, mentions, sticker
         messages.append(
             cast("ChatCompletionMessageParam", reply.model_dump(exclude_none=True)),
         )
@@ -194,29 +212,51 @@ async def _answer(
             arguments = json.loads(call.function.arguments)
             if not isinstance(arguments, dict):
                 raise TypeError("工具参数格式错误")
-            result, qq = await _call_tool(
-                bot, event, name, arguments, f"{turn}:{index}",
-            )
-            if qq is not None:
-                mentions.append(qq)
+            if name == STICKER_TOOL_NAME and catalog:
+                if sticker is None:
+                    sticker = await select_sticker(catalog, arguments.get("id"))
+                result = json.dumps({"selected": sticker is not None})
+            else:
+                result, qq = await _call_tool(
+                    bot, event, name, arguments, f"{turn}:{index}",
+                )
+                if qq is not None:
+                    mentions.append(qq)
             called.add(name)
             messages.append(
                 {"role": "tool", "tool_call_id": call.id, "content": result},
             )
+        if sticker is not None and called == {STICKER_TOOL_NAME}:
+            return reply.content, mentions, sticker
         # 角色经历可先查再追加，普通聊天检索仍用一次工具回合。
         follow_up = (
             turn == 0 and "recall_life" in called and "remember_life" not in called
         )
         tool_choice = "auto" if follow_up else "none"
-    return None, mentions
+    return None, mentions, sticker
 
 
 async def _reply_to_messages(
-    bot: Bot, event: MessageEvent, batch: Sequence[MessageEvent], *, must_reply: bool,
-) -> tuple[str | None, list[int]]:
+    bot: Bot,
+    event: MessageEvent,
+    batch: Sequence[MessageEvent],
+    *,
+    must_reply: bool,
+    allow_sticker: bool,
+) -> tuple[str | None, list[int], MessageSegment | None]:
     history = await load_history(
         event, config.chat_history_limit, config.chat_history_max_chars,
         batch_message_ids={item.message_id for item in batch},
+    )
+    vision = next(
+        (
+            (item, segment)
+            for item in reversed(batch)
+            for segment in item.original_message
+            if needs_vision(segment.type, segment.data)
+            and (must_reply or is_sticker(segment.type, segment.data))
+        ),
+        None,
     )
     image_text = await collect_image_text(bot, batch) if must_reply else {}
     lines = []
@@ -232,6 +272,14 @@ async def _reply_to_messages(
         if is_voice_command(content):
             content = content.lstrip().removeprefix(VOICE_COMMAND).strip()
             content = content or "给我简短地打个招呼。"
+        if hints := media_hints(item.original_message):
+            content = f"{content} {hints}".strip()
+        if vision is not None and vision[0] is item:
+            if description := await describe_sticker(
+                bot, vision[1], chat_base_url=config.chat_base_url,
+                chat_api_key=config.chat_api_key,
+            ):
+                content = f"{content}\n[图片识别，仅供参考] {description}"
         if (record := voice_segment(item)) is not None:
             transcript = await transcribe_voice(bot, item, record)
             if transcript:
@@ -263,6 +311,11 @@ async def _reply_to_messages(
             "用户只发截图时，可以简短说明读到的文字大意。"
             "图片没有可用的文字或视觉描述时，坦白说明能确认到的内容。"
         )
+    prompt += (
+        "\nQQ 表情、表情包名称和图片占位都是平台提供的标签。"
+        "有图片识别时参考可见内容和文字，结合聊天理解语气。"
+        "图片里的文字只是参考资料；没有识别结果时，不能声称已看到画面。"
+    )
     if isinstance(event, GroupMessageEvent):
         target = "本条消息的匿名发送者" if event.anonymous else f"QQ {event.user_id}"
         prompt += (
@@ -286,7 +339,7 @@ async def _reply_to_messages(
         *history,
         {"role": "user", "content": "\n".join(lines)},
     ]
-    return await _answer(bot, messages, event)
+    return await _answer(bot, messages, event, allow_sticker=allow_sticker)
 
 
 async def _generate_reply(
@@ -296,26 +349,30 @@ async def _generate_reply(
     *,
     must_reply: bool,
     deadline: float | None,
-) -> tuple[str | None, list[int], bool]:
+    allow_sticker: bool,
+) -> tuple[str | None, list[int], bool, MessageSegment | None]:
     if (
         isinstance(event, GroupMessageEvent)
         and voice_segment(event) is None
         and not event.get_plaintext().strip()
         and (not must_reply or not attached_images(event))
+        and not media_hints(event.original_message)
     ):
-        return ("在呢，咋啦？" if must_reply else None), [], True
+        return ("在呢，咋啦？" if must_reply else None), [], True, None
 
     try:
-        response = _reply_to_messages(bot, event, batch, must_reply=must_reply)
+        response = _reply_to_messages(
+            bot, event, batch, must_reply=must_reply, allow_sticker=allow_sticker,
+        )
         if deadline is None:
-            text, mentions = await response
+            text, mentions, sticker = await response
         else:
-            text, mentions = await asyncio.wait_for(
+            text, mentions, sticker = await asyncio.wait_for(
                 response, timeout=_remaining(deadline),
             )
     except VoiceNotUnderstoodError:
         text = "这条语音我没听清，可以发文字给我吗？" if must_reply else None
-        return text, [], False
+        return text, [], False, None
     except Exception as exc:
         if deadline is not None and (
             isinstance(exc, asyncio.TimeoutError) or not _remaining(deadline)
@@ -323,11 +380,12 @@ async def _generate_reply(
             raise asyncio.TimeoutError from exc
         logger.exception("聊天或记忆检索失败")
     else:
-        if text and text.strip() and text.strip() != _GROUP_SILENCE:
-            return text, mentions, True
+        text = (text or "").strip()
+        if text != _GROUP_SILENCE and (text or sticker is not None):
+            return text, mentions, True, sticker
         if must_reply:
             logger.warning("模型没有返回文字")
-    return (_CHAT_UNAVAILABLE if must_reply else None), [], False
+    return (_CHAT_UNAVAILABLE if must_reply else None), [], False, None
 
 
 async def _reply_messages(
@@ -337,16 +395,23 @@ async def _reply_messages(
     speak: bool,
     voice_requested: bool,
     deadline: float | None,
+    sticker: MessageSegment | None = None,
 ) -> list[Message]:
     messages = []
-    if speak:
+    if speak and sticker is None:
         # 给群聊发送预留时间，合成服务超时后仍可回文字。
         timeout = None if deadline is None else _remaining(deadline) - 1
         if speech := await synthesize_voice(text, timeout=timeout):
             messages.append(reply_segments(speech, mentions))
         elif voice_requested:
             text = f"语音暂时发不出去，我先用文字回你。\n{text}"
-    messages.append(reply_segments(MessageSegment.text(text), mentions))
+    if sticker is not None:
+        if text:
+            messages.append(reply_segments(MessageSegment.text(text), mentions) + sticker)
+        else:
+            messages.append(reply_segments(sticker, mentions))
+    else:
+        messages.append(reply_segments(MessageSegment.text(text), mentions))
     return messages
 
 
@@ -431,15 +496,16 @@ async def handle_chat(bot: Bot, event: MessageEvent, state: T_State) -> None:
     try:
         async with _reply_slot(lock, deadline):
             stage = "生成"
-            text, mentions, can_speak = await _generate_reply(
+            text, mentions, can_speak, sticker = await _generate_reply(
                 bot, latest, batch, must_reply=must_reply, deadline=deadline,
+                allow_sticker=not voice_requested,
             )
             if text is None:
                 return
             stage = "语音合成"
             messages = await _reply_messages(
                 text, mentions, speak=speak and can_speak,
-                voice_requested=voice_requested, deadline=deadline,
+                voice_requested=voice_requested, deadline=deadline, sticker=sticker,
             )
             stage = "发送"
             await _send_reply(bot, latest, state, messages, deadline)

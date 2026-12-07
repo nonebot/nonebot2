@@ -8,6 +8,8 @@ from nonebot import require
 from nonebot.adapters.onebot.v11 import GroupMessageEvent, MessageEvent
 from openai.types.chat import ChatCompletionMessageParam
 
+from .stickers import media_hint
+
 storage = require("db_storage")
 
 
@@ -43,10 +45,16 @@ async def load_history(
         if row.get("message_id") in batch_message_ids:
             continue
         content = row["text_content"] or ""
-        if not content:
-            segments = row["message"]
-            if isinstance(segments, str):
-                segments = json.loads(segments)
+        segments = row["message"]
+        if isinstance(segments, str):
+            segments = json.loads(segments)
+        hints = "".join(
+            media_hint(segment["type"], segment.get("data") or {})
+            for segment in segments
+        )
+        if hints:
+            content = f"{content} {hints}".strip()
+        elif not content:
             content = " ".join(f"[{seg['type']}]" for seg in segments if seg["type"] != "text")
         if not content:
             continue

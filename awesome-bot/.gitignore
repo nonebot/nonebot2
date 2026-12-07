@@ -147,3 +147,4 @@ dmypy.json
 
 # Local memory vectors (rebuild from MySQL; never commit chat data)
 /data/db_storage/chroma/
+/data/stickers/
