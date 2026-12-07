@@ -1,113 +1,90 @@
-from nonebot import require
-from nonebot.adapters.onebot.v11 import MessageEvent, PrivateMessageEvent, GroupMessageEvent
-from openai.types.chat import ChatCompletionToolUnionParam
+"""Conversation-scoped memory and raw message search tools."""
+
+import asyncio
 import json
 
-storage=require("db_storage")
+from nonebot import logger, require
+from nonebot.adapters.onebot.v11 import (
+    GroupMessageEvent,
+    MessageEvent,
+    PrivateMessageEvent,
+)
+from openai.types.chat import ChatCompletionToolUnionParam
 
-TOOLS: list[ChatCompletionToolUnionParam]= [
+from .long_term import db, private_scope
+
+storage = require("db_storage")
+
+TOOLS: list[ChatCompletionToolUnionParam] = [
     {
         "type": "function",
         "function": {
-            "name": "search_memory",
-            "description": (
-                "检索当前会话的长期记忆。"
-                "当需要回忆以前聊过的事情、用户偏好或约定时使用。"
-                "没有检索结果时，不要编造记忆。"
-            ),
+            "name": name,
+            "description": description,
             "parameters": {
                 "type": "object",
-                "properties": {
-                    "query": {
-                        "type": "string",
-                        "description": "需要回忆的内容或查询关键词",
-                    }
-                },
+                "properties": {"query": {"type": "string", "description": "回忆主题或查询关键词"}},
                 "required": ["query"],
                 "additionalProperties": False,
             },
         },
     }
+    for name, description in (
+        ("search_memory", "回忆当前私聊用户长期的称呼、偏好或约定。群聊或没有长期记忆时查原始聊天。"),
+        ("search_chat_history", "需要核对原话、具体聊天内容或历史细节时，查当前会话的原始聊天。"),
+    )
 ]
 
-# # 程序实际执行的工具函数
-# async def search_memory(query: str, event: MessageEvent) -> str:
-#     if not isinstance(query, str) or not query.strip():
-#         raise ValueError("查询词不能为空")
 
-#     # 根据真实消息事件确定会话，不能让模型指定查询谁的记录
-#     if isinstance(event, PrivateMessageEvent):
-#         conversation_id = (
-#             await storage.conversations.get_or_create_conversation(
-#                 self_id=str(event.self_id),
-#                 message_type="private",
-#                 user_id=str(event.user_id),
-#             )
-#         )
-#     elif isinstance(event, GroupMessageEvent):
-#         conversation_id = (
-#             await storage.conversations.get_or_create_conversation(
-#                 self_id=str(event.self_id),
-#                 message_type="group",
-#                 group_id=str(event.group_id),
-#             )
-#         )
-#     else:
-#         raise ValueError("不支持的消息事件类型")
-
-#     scope = storage.api.ConversationScope(
-#         self_id=str(event.self_id),
-#         conversation_id=conversation_id,
-#         message_type=event.message_type,
-#     )
-
-#     hits = await storage.api.search_memories(
-#         scope=scope,
-#         query=query.strip(),
-#         top_k=5,
-#     )
-
-#     return json.dumps(
-#         {"memories": [hit.model_dump() for hit in hits]},
-#         ensure_ascii=False,
-#     )
-
-#查询的是聊天记录
-async def search_chat_messages(query: str, event: MessageEvent) -> str:
-    if not isinstance(query, str) or not query.strip():
-        raise ValueError("查询词不能为空")
-
+async def _search_chat_messages(query: str, event: MessageEvent) -> str:
     if isinstance(event, PrivateMessageEvent):
-        conversation_id = (
-            await storage.conversations.get_or_create_conversation(
-                self_id=str(event.self_id),
-                message_type="private",
-                user_id=str(event.user_id),
-            )
-        )
+        scope = await private_scope(event.self_id, event.user_id)
     elif isinstance(event, GroupMessageEvent):
-        conversation_id = (
-            await storage.conversations.get_or_create_conversation(
-                self_id=str(event.self_id),
-                message_type="group",
-                group_id=str(event.group_id),
-            )
+        conversation_id = await storage.conversations.get_or_create_conversation(
+            self_id=str(event.self_id), message_type="group", group_id=str(event.group_id),
+        )
+        scope = storage.api.ConversationScope(
+            self_id=str(event.self_id), conversation_id=conversation_id, message_type="group",
         )
     else:
-        raise ValueError("不支持的消息事件类型")
+        raise ValueError("This event is not a chat message")
+    hits = await storage.api.search_chat_messages(scope=scope, query=query)
+    return json.dumps({"messages": hits}, ensure_ascii=False)
 
-    scope = storage.api.ConversationScope(
-        self_id=str(event.self_id),
-        conversation_id=conversation_id,
-        message_type=event.message_type,
-    )
 
-    hits = await storage.api.search_chat_messages(
-        scope=scope,
-        query=query.strip(),
-    )
+async def search_chat_messages(query: str, event: MessageEvent) -> str:
+    if not isinstance(event, PrivateMessageEvent):
+        return await _search_chat_messages(query, event)
+    try:
+        return await asyncio.wait_for(_search_chat_messages(query, event), timeout=3)
+    except Exception as exc:
+        logger.warning("私聊历史检索未完成 ({})", type(exc).__name__)
+        return json.dumps({"messages": [], "status": "unavailable"})
 
-    return json.dumps(
-        {"messages": hits},
-        ensure_ascii=False,
-    )
+
+async def search_memory(query: str, event: MessageEvent) -> str:
+    if isinstance(event, PrivateMessageEvent):
+        recent = []
+        try:
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + 2
+            scope = await asyncio.wait_for(private_scope(event.self_id, event.user_id), timeout=2)
+            recent = await asyncio.wait_for(
+                db.list_memories(scope, str(event.user_id), limit=6),
+                timeout=deadline - loop.time(),
+            )
+            if len(recent) > 5:
+                hits = await asyncio.wait_for(
+                    storage.api.search_memories(scope, query, top_k=5),
+                    timeout=deadline - loop.time(),
+                )
+                if hits:
+                    return json.dumps(
+                        {"memories": [{"id": hit.memory_id, "content": hit.content} for hit in hits]},
+                        ensure_ascii=False,
+                    )
+        except Exception as exc:
+            logger.warning("长期记忆检索未完成，继续使用已有上下文 ({})", type(exc).__name__)
+        if recent:
+            return json.dumps({"memories": recent[:5]}, ensure_ascii=False)
+    return await search_chat_messages(query, event)

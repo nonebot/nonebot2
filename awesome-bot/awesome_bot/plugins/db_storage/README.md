@@ -159,7 +159,9 @@ hits = await storage.api.search_memories(scope, "之前聊过的兴趣爱好", t
 
 ## 当前边界
 
-原始聊天文本已接入 Chroma 和 Agent 的 `search_memory` 工具；
-目前不自动从聊天生成 `memories` 表里的摘要／提炼记忆。
+私聊已接入 `memories` 和 `memory_sources`，来源取自同一会话已入库的 OneBot 消息。
+`search_memory` 优先读取有效的提炼记忆，`search_chat_history` 可以直接查原始聊天。
+原始消息和提炼记忆使用不同的 Chroma 记录类型。群聊只使用原始历史，未接入自动提炼。
+OneBot `friend_recall` 会标记来源撤回，并停用引用该来源的记忆。
 直接在 MySQL 删除消息不会自动删除对应向量，但检索回查会过滤已不存在的消息。
 数据库范围过滤只负责数据隔离，调用方仍必须验证当前用户有权访问该会话。

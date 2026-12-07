@@ -5,15 +5,20 @@ from typing import cast
 from weakref import WeakValueDictionary
 
 from nonebot import Bot, get_plugin_config, logger, on_message
-from nonebot.adapters.onebot.v11 import GroupMessageEvent, MessageEvent
+from nonebot.adapters.onebot.v11 import (
+    GroupMessageEvent,
+    MessageEvent,
+    PrivateMessageEvent,
+)
 from nonebot.compat import model_dump
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageParam
 
 from .config import Config
+from .long_term import queue_private_messages
 from .memory import format_user_message, load_history
 from .prompts import build_system_prompt
-from .tools import TOOLS, search_chat_messages
+from .tools import TOOLS, search_chat_messages, search_memory
 
 config = get_plugin_config(Config)
 client = AsyncOpenAI(api_key=config.chat_api_key, base_url=config.chat_base_url)
@@ -79,6 +84,8 @@ async def handle_chat(bot: Bot, event: MessageEvent):
         return
 
     latest = batch[-1]
+    if isinstance(latest, PrivateMessageEvent):
+        queue_private_messages([item for item in batch if isinstance(item, PrivateMessageEvent)])
     lock = _conversation_locks.setdefault(key, asyncio.Lock())
 
     async with lock:
@@ -109,7 +116,9 @@ async def handle_chat(bot: Bot, event: MessageEvent):
             if reply.tool_calls:
                 messages.append(cast(ChatCompletionMessageParam, reply.model_dump(exclude_none=True)))
                 for call in reply.tool_calls:
-                    if call.type != "function" or call.function.name != "search_memory":
+                    if call.type != "function" or call.function.name not in {
+                        "search_memory", "search_chat_history",
+                    }:
                         raise ValueError("模型请求了未知工具")
                     arguments = json.loads(call.function.arguments)
                     if not isinstance(arguments, dict):
@@ -118,8 +127,15 @@ async def handle_chat(bot: Bot, event: MessageEvent):
                     if not isinstance(query, str) or not query.strip():
                         raise ValueError("查询词必须是非空字符串")
                     logger.info(f"模型请求调用工具：{call.function.name}")
-                    result = await search_chat_messages(query=query, event=latest)
-                    logger.info(f"聊天记录检索返回 {len(json.loads(result)['messages'])} 条")
+                    search = (
+                        search_memory if call.function.name == "search_memory" else search_chat_messages
+                    )
+                    result = await search(query=query.strip(), event=latest)
+                    results = json.loads(result)
+                    logger.info(
+                        "检索返回 {} 条记忆、{} 条原始消息",
+                        len(results.get("memories", [])), len(results.get("messages", [])),
+                    )
                     messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
                 response = await client.chat.completions.create(
                     model=config.chat_model, messages=messages, tools=TOOLS, tool_choice="none",

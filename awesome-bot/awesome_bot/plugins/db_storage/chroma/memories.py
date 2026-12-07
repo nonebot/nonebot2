@@ -26,6 +26,7 @@ async def upsert_memory(scope: ConversationScope, memory_id: int, content: str) 
         collection.upsert(
             ids=[identifier], documents=[content], embeddings=encode([content]),
             metadatas=[{
+                "record_type": "memory",
                 "self_id": scope.self_id, "conversation_id": str(scope.conversation_id),
                 "message_type": scope.message_type, "memory_id": str(memory_id),
             }],
@@ -46,8 +47,11 @@ async def search_memories(
         count = collection.count()
         if count == 0:
             return []
+        # 旧记忆没有 record_type；原始消息始终标记为 message。
+        where = scope_filter(scope)
+        where["$and"].append({"record_type": {"$ne": "message"}})
         result = collection.query(
-            query_embeddings=encode([query], query=True), where=scope_filter(scope),
+            query_embeddings=encode([query], query=True), where=where,
             n_results=min(top_k, count), include=["documents", "metadatas", "distances"],
         )
         return [
@@ -55,6 +59,7 @@ async def search_memories(
             for meta, text, distance in zip(
                 result["metadatas"][0], result["documents"][0], result["distances"][0],
             )
+            if meta and meta.get("memory_id") and text
         ]
 
     return await run(search)
@@ -62,4 +67,4 @@ async def search_memories(
 
 async def delete_memory(scope: ConversationScope, memory_id: int) -> None:
     identifier = record_id(scope, memory_id)
-    await run(lambda collection: collection.delete(ids=[identifier], where=scope_filter(scope)))
+    await run(lambda collection: collection.delete(ids=[identifier]))

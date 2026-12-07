@@ -2,12 +2,13 @@
 
 import asyncio
 from functools import partial
-from typing import Callable, TypeVar
-from nonebot import get_driver, get_plugin_config, logger
 from pathlib import Path
+from typing import Callable, TypeVar
+
+from nonebot import get_driver, get_plugin_config, logger
+
 from ..config import Config
 from .embeddings import fingerprint
-
 
 config = get_plugin_config(Config)
 _client = None
@@ -43,10 +44,22 @@ def _open():
 async def run(operation: Callable[..., T], *args, **kwargs) -> T:
     if not config.chroma_enabled:
         raise RuntimeError("Chroma 未启用，请配置 CHROMA_ENABLED")
-    async with _lock:
+
+    async def execute() -> T:
         if _collection is None:
             await asyncio.to_thread(_open)
         return await asyncio.to_thread(partial(operation, _collection, *args, **kwargs))
+
+    def release(task: asyncio.Task) -> None:
+        _lock.release()
+        if not task.cancelled():
+            task.exception()
+
+    await _lock.acquire()
+    task = asyncio.create_task(execute())
+    task.add_done_callback(release)
+    # 调用方超时后，线程仍须完成本次操作才允许其他请求访问集合。
+    return await asyncio.shield(task)
 
 
 @get_driver().on_startup
