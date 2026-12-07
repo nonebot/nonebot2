@@ -3,7 +3,6 @@
 import asyncio
 import json
 import re
-from dataclasses import dataclass, field
 from typing import Literal
 from weakref import WeakValueDictionary
 
@@ -32,8 +31,8 @@ from ..db_storage.redis.messages import invalidate_recent_messages
 from ..db_storage.schemas import ConversationScope
 
 config = get_plugin_config(Config)
-_BATCH_SIZE = 10
-_BATCH_WAIT_SECONDS = 60
+_BATCH_SIZE = 30
+_MAX_PENDING_PEERS = 128
 _MAX_AUTO_TASKS = 128
 _SECRET = re.compile(
     r"密码|口令|密钥|验证码|银行卡|身份证|\b(?:password|token|api[ _-]?key)\b"
@@ -71,13 +70,7 @@ class Extraction(BaseModel):
     memories: list[MemoryDraft]
 
 
-@dataclass
-class _Batch:
-    ids: set[int] = field(default_factory=set)
-    ready: asyncio.Event = field(default_factory=asyncio.Event)
-
-
-_pending: dict[tuple[int, int], _Batch] = {}
+_pending: dict[tuple[int, int], set[int]] = {}
 
 
 def _start(coro) -> None:
@@ -146,19 +139,12 @@ async def _extract(sources: list[dict], existing: list[dict]) -> Extraction:
         return Extraction.model_validate_json(choice.message.content)
 
 
-async def _process(key: tuple[int, int], batch: _Batch) -> None:
+async def _process(key: tuple[int, int], message_ids: set[int]) -> None:
     try:
-        try:
-            await asyncio.wait_for(batch.ready.wait(), _BATCH_WAIT_SECONDS)
-        except asyncio.TimeoutError:
-            pass
-        _pending.pop(key)
-        if not batch.ids:
-            return
         async with _limit, _locks.setdefault(key, asyncio.Lock()):
             scope = await private_scope(*key)
             user_id = str(key[1])
-            rows = await db.load_sources(scope, user_id, batch.ids)
+            rows = await db.load_sources(scope, user_id, message_ids)
             sources = [
                 {"id": row["id"], "text": text.strip()[:1000]}
                 for row in rows
@@ -190,31 +176,29 @@ async def _process(key: tuple[int, int], batch: _Batch) -> None:
                 _start(_sync_index(scope, memory_id, (replaced,) if replaced else ()))
     except Exception as exc:
         logger.warning("后台长期记忆提炼失败 ({})", type(exc).__name__)
-    finally:
-        if _pending.get(key) is batch:
-            _pending.pop(key)
 
 
 def queue_private_messages(events: list[PrivateMessageEvent]) -> None:
     if not config.memory_auto_enabled or not events:
         return
-    eligible = {
-        event.message_id for event in events[-_BATCH_SIZE:]
+    eligible = [
+        event.message_id for event in events
         if (text := event.get_plaintext().strip()) and not text.startswith("/") and not _SECRET.search(text)
-    }
+    ]
     if not eligible:
         return
     key = (events[0].self_id, events[0].user_id)
-    batch = _pending.get(key)
-    if batch is None:
-        if len(_tasks) >= _MAX_AUTO_TASKS:
-            return
-        batch = _Batch()
+    batch = _pending.pop(key, set())
+    for message_id in eligible:
+        if len(batch) < _BATCH_SIZE:
+            batch.add(message_id)
+        if len(batch) == _BATCH_SIZE and len(_tasks) < _MAX_AUTO_TASKS:
+            _start(_process(key, batch))
+            batch = set()
+    if batch:
+        if len(_pending) >= _MAX_PENDING_PEERS:
+            _pending.pop(next(iter(_pending)))
         _pending[key] = batch
-        _start(_process(key, batch))
-    batch.ids.update(eligible)
-    if len(batch.ids) >= _BATCH_SIZE:
-        batch.ready.set()
 
 
 Action = Literal["remember", "list", "correct", "forget"]
@@ -270,8 +254,7 @@ async def _manage(
         if action == "forget":
             if not await db.forget_memory(scope, user_id, replace_id):
                 return "没找到这条有效记忆。"
-            if pending := _pending.get((event.self_id, event.user_id)):
-                pending.ids.clear()
+            _pending.pop((event.self_id, event.user_id), None)
             _start(_sync_index(scope, removed=(replace_id,)))
             return "这条长期记忆已忘记。"
         argument = parts[1]
