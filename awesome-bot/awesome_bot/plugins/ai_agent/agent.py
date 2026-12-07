@@ -4,10 +4,12 @@ from dataclasses import dataclass
 from typing import cast
 from weakref import WeakValueDictionary
 
-from nonebot import Bot, get_plugin_config, logger, on_message
+from nonebot import get_plugin_config, logger, on_message
 from nonebot.adapters.onebot.v11 import (
+    Bot,
     GroupMessageEvent,
     MessageEvent,
+    MessageSegment,
     PrivateMessageEvent,
 )
 from nonebot.compat import model_dump
@@ -183,5 +185,9 @@ async def handle_chat(bot: Bot, event: MessageEvent):
         except Exception:
             logger.exception("聊天或记忆检索失败")
             text = "聊天暂时出了点问题，等会儿再试试。"
-        await chat.send(text)
+        if isinstance(latest, GroupMessageEvent):
+            # 合批的 matcher 仍绑定首条事件，引用时使用最后一条触发消息。
+            await bot.send(latest, MessageSegment.text(text), reply_message=True)
+        else:
+            await chat.send(text)
     await chat.finish()
