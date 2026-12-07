@@ -65,7 +65,8 @@ xvfb-run -a "$HOME/Napcat/opt/QQ/qq" --no-sandbox
 在私聊里直接发 QQ 语音即可。群里 @ 小黎或用语音回复她的消息，会进入回复队列。普通群语音也适用群聊的接话规则。
 
 - **听语音**。`.env` 默认使用 `VOICE_STT_PROVIDER=napcat`，通过 NapCat 的 `fetch_ptt_text` 识别。需要单独的识别服务时，改成 `openai`，填写 `VOICE_STT_BASE_URL`、`VOICE_STT_API_KEY` 和 `VOICE_STT_MODEL`。录音会发送到你指定的识别服务。
-- **发语音**。填写 `VOICE_TTS_API_KEY`。服务地址、模型和音色分别由 `VOICE_TTS_BASE_URL`、`VOICE_TTS_MODEL` 和 `VOICE_TTS_VOICE` 设置，服务需支持 OpenAI 兼容的 `/audio/speech` 并返回 MP3。NapCat 会把音频发送为可播放的 QQ 语音条。
+- **发语音**。填写 `VOICE_TTS_API_KEY`、`VOICE_TTS_BASE_URL`、`VOICE_TTS_MODEL` 和 `VOICE_TTS_VOICE`。支持 OpenAI 兼容的 `/audio/speech` 和豆包语音原生接口。NapCat 会把合成的 MP3 发送为 QQ 语音条。
+- **豆包语音**。将 `VOICE_TTS_BASE_URL` 设为 `https://openspeech.bytedance.com/api/v3/tts/unidirectional`，`VOICE_TTS_MODEL` 填对应音色的资源 ID（如 `seed-tts-2.0`），`VOICE_TTS_VOICE` 填音色 ID。遇到 HTTP 401 时，检查 `VOICE_TTS_API_KEY` 是否来自豆包语音控制台且处于启用状态。[豆包语音 API Key 管理](https://console.volcengine.com/speech/new/setting/apikeys)
 - **选择怎样回复**。`VOICE_REPLY_MODE=voice_input` 默认只对语音消息使用语音回复。`always` 尽量都用语音，`command` 只响应 `/语音`。任何模式下都可以发 `/语音 你今天怎么样` 主动要求语音。合成不可用或群聊剩余时间不足时，小黎会使用文字回复。
 
 可将语音配置从 `.env.example` 复制到 `.env`，修改后重启 `nb run`。语音转写用于当前回复，聊天记录保留 QQ 原始语音消息段。

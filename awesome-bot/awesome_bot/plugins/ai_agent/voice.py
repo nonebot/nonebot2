@@ -1,9 +1,12 @@
 """Transcribe OneBot voice messages and synthesize QQ voice replies."""
 
 import asyncio
+import json
 from base64 import b64decode
 from typing import Literal
+from uuid import uuid4
 
+import httpx
 from nonebot import get_plugin_config, logger
 from nonebot.adapters.onebot.v11 import Bot, MessageEvent, MessageSegment
 from nonebot.adapters.onebot.v11.exception import OneBotV11AdapterException
@@ -14,6 +17,8 @@ VOICE_COMMAND = "/语音"
 _MAX_AUDIO_BYTES = 4 * 1024 * 1024
 _MAX_BASE64_LENGTH = 4 * ((_MAX_AUDIO_BYTES + 2) // 3)
 _MAX_SPEECH_CHARACTERS = 4096
+_DOUBAO_TTS_URL = "https://openspeech.bytedance.com/api/v3/tts/unidirectional"
+_DOUBAO_STREAM_FINISHED = 20_000_000
 
 
 class VoiceConfig(BaseModel):
@@ -110,7 +115,50 @@ async def transcribe_voice(
     return None
 
 
-async def _synthesize_speech(text: str, api_key: str) -> MessageSegment | None:
+async def _doubao_speech(text: str, api_key: str) -> bytes:
+    headers = {
+        "X-Api-Key": api_key,
+        "X-Api-Resource-Id": config.voice_tts_model,
+        "X-Api-Request-Id": str(uuid4()),
+    }
+    payload = {
+        "req_params": {
+            "text": text,
+            "speaker": config.voice_tts_voice,
+            "audio_params": {"format": "mp3"},
+        },
+    }
+    audio = bytearray()
+    async with (
+        httpx.AsyncClient(timeout=config.voice_timeout_seconds) as client,
+        client.stream(
+            "POST", _DOUBAO_TTS_URL, headers=headers, json=payload
+        ) as response,
+    ):
+        response.raise_for_status()
+        async for line in response.aiter_lines():
+            if not line.strip():
+                continue
+            chunk = json.loads(line)
+            code = chunk.get("code") if isinstance(chunk, dict) else None
+            if type(code) is not int:
+                raise ValueError
+            if code not in (0, _DOUBAO_STREAM_FINISHED):
+                logger.warning("豆包语音合成失败（服务错误码 {}）", code)
+                return b""
+            encoded = chunk.get("data")
+            if encoded is not None:
+                if not isinstance(encoded, str) or len(encoded) > _MAX_BASE64_LENGTH:
+                    raise ValueError
+                audio.extend(b64decode(encoded, validate=True))
+                if len(audio) > _MAX_AUDIO_BYTES:
+                    return b""
+            if code == _DOUBAO_STREAM_FINISHED:
+                break
+    return bytes(audio)
+
+
+async def _openai_speech(text: str, api_key: str) -> bytes:
     async with AsyncOpenAI(
         base_url=config.voice_tts_base_url,
         api_key=api_key,
@@ -123,7 +171,14 @@ async def _synthesize_speech(text: str, api_key: str) -> MessageSegment | None:
             input=text,
             response_format="mp3",
         )
-    audio = result.content
+        return result.content
+
+
+async def _synthesize_speech(text: str, api_key: str) -> MessageSegment | None:
+    if config.voice_tts_base_url.rstrip("/") == _DOUBAO_TTS_URL:
+        audio = await _doubao_speech(text, api_key)
+    else:
+        audio = await _openai_speech(text, api_key)
     if not 0 < len(audio) <= _MAX_AUDIO_BYTES:
         return None
     return MessageSegment.record(audio)
@@ -146,6 +201,11 @@ async def synthesize_voice(
             _synthesize_speech(text, api_key),
             timeout=min(timeout, config.voice_timeout_seconds),
         )
-    except (APIError, ValueError, asyncio.TimeoutError) as exc:
+    except httpx.HTTPStatusError as exc:
+        logger.warning(
+            "语音合成失败，改用文字回复（HTTP {}）", exc.response.status_code
+        )
+        return None
+    except (APIError, httpx.HTTPError, ValueError, asyncio.TimeoutError) as exc:
         logger.warning("语音合成失败，改用文字回复 ({})", type(exc).__name__)
         return None

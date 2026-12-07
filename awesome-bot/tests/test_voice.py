@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
+from uuid import UUID
 
 import httpx
 from nonebot.adapters.onebot.v11 import MessageSegment, PrivateMessageEvent
@@ -86,6 +87,65 @@ class VoiceTests(IsolatedAsyncioTestCase):
         self.assertEqual(requests[1][0], "/v1/audio/speech")
         self.assertEqual(json.loads(requests[1][1])["voice"], "coral")
         self.assertEqual(speech, MessageSegment.record(audio))
+
+    async def test_doubao_stream_returns_qq_record(self) -> None:
+        audio_parts = [b"ID3-first", b"-next"]
+        config = voice.VoiceConfig(
+            voice_tts_base_url="https://openspeech.bytedance.com/api/v3/tts/unidirectional",
+            voice_tts_api_key=SecretStr("test-tts"),
+            voice_tts_model="seed-tts-2.0",
+            voice_tts_voice="test-speaker",
+        )
+
+        async def route(request: httpx.Request) -> httpx.Response:
+            self.assertEqual(str(request.url), config.voice_tts_base_url)
+            self.assertEqual(request.method, "POST")
+            self.assertEqual(request.headers["x-api-key"], "test-tts")
+            self.assertEqual(request.headers["x-api-resource-id"], "seed-tts-2.0")
+            self.assertEqual(UUID(request.headers["x-api-request-id"]).version, 4)
+            self.assertEqual(
+                json.loads(await request.aread()),
+                {
+                    "req_params": {
+                        "text": "你好",
+                        "speaker": "test-speaker",
+                        "audio_params": {"format": "mp3"},
+                    },
+                },
+            )
+            chunks = [
+                json.dumps({"code": 0, "data": b64encode(part).decode()})
+                for part in audio_parts
+            ]
+            chunks.extend(["", json.dumps({"code": 20000000, "data": None})])
+            return httpx.Response(200, text="\n".join(chunks))
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(route))
+        with (
+            patch.object(voice, "config", config),
+            patch.object(voice.httpx, "AsyncClient", return_value=client),
+        ):
+            speech = await voice.synthesize_voice("你好")
+
+        self.assertEqual(speech, MessageSegment.record(b"".join(audio_parts)))
+
+    async def test_doubao_stream_error_discards_partial_audio(self) -> None:
+        config = voice.VoiceConfig(
+            voice_tts_base_url=voice._DOUBAO_TTS_URL,
+            voice_tts_api_key=SecretStr("test-tts"),
+        )
+
+        def route(_request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200, text='{"code":0,"data":"SUQz"}\n{"code":55000000}'
+            )
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(route))
+        with (
+            patch.object(voice, "config", config),
+            patch.object(voice.httpx, "AsyncClient", return_value=client),
+        ):
+            self.assertIsNone(await voice.synthesize_voice("你好"))
 
     async def test_empty_tts_key_and_expired_budget_skip_synthesis(self) -> None:
         with patch.object(voice, "AsyncOpenAI") as client:
