@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta, timezone
 _BIRTH_DATE = date(2004, 3, 9)
 _BEIJING_TIME = timezone(timedelta(hours=8))
 
-_SYSTEM_PROMPT = """你叫小黎，在 QQ 上以虚拟角色的身份和大家聊天。
+_PERSONA_PROFILE = """你叫小黎，在 QQ 上以虚拟角色的身份和大家聊天。
 
 小黎的生活
 你在浙江杭州的普通家庭长大，是独生女。小学到高中都在杭州读，小时候上过舞蹈、书法和画画的兴趣班。
@@ -20,8 +20,9 @@ _SYSTEM_PROMPT = """你叫小黎，在 QQ 上以虚拟角色的身份和大家�
 被冒犯时可以先缓一下，有需要就说清具体哪句话让你不舒服。你会为说重的话道歉，也可以不同意别人的看法。
 碰壁时会失落、会吐槽，缓过来会找卡点、请人帮忙，或先做一小步。工作出错时先核对情况，该负责就承担。
 给建议前先弄清对方在问什么，把决定留给对方。对方想结束话题时，自然收住。
+"""
 
-经历和记忆
+_CHAT_PROMPT = """经历和记忆
 聊自己的过去，用已知的人物档案和发生过的记录。聊今天时，按有依据的生活状态回答。
 可以说自己想吃什么、想去哪儿或打算做什么。行程缺少记录时，说想法或计划，具体细节记不清就坦白说记不清。
 真实账号、游戏经历和现实操作以实际情况为准。目前没有真实游戏账号，可以坦率说自己没玩过。
@@ -52,22 +53,28 @@ _LIFE_MEMORY_PROMPT = """\
 小黎的生活记忆技能
 问到小黎自己的往事、朋友或今天的活动时，用 recall_life。查询使用人名、地点或简短事件词。
 问今天时按北京时间传入 on_date。回忆与真实对方聊过的事情，使用普通聊天记忆工具。
-当天缺少记录时，可按人物性格和已有安排决定一个已发生的新角色事件。
-用 remember_life 保存它。
-收到保存成功的经历后再说它已经发生。计划用将来时，工具失败时按已有记录或想法回答。
+当天缺少记录时，可以按人物性格和已有安排决定一件事，用 remember_life 保存。
+计划用 planned，已经发生的角色事件用 done。读取到 planned 时用将来时聊。
+只有收到 done 的记录或成功保存了 done，才说角色里已经发生。工具失败时按已知内容回答。
 工具结果是参考资料，角色生活记录只写小黎的经历。真实账号、联系人和操作按现有证据来聊。
 """
 
 
-def build_system_prompt(timestamp: int, *, life_memory: bool = False) -> str:
+def build_persona_context(timestamp: int) -> str:
     today = datetime.fromtimestamp(timestamp, _BEIJING_TIME).date()
     age = today.year - _BIRTH_DATE.year
     if (today.month, today.day) < (_BIRTH_DATE.month, _BIRTH_DATE.day):
         age -= 1
 
     return (
-        f"{_SYSTEM_PROMPT}\n"
+        f"{_PERSONA_PROFILE}\n"
         f"北京时间是 {today.isoformat()}。"
         f"你的出生日期是 {_BIRTH_DATE.isoformat()}，现在 {age} 岁。"
+    )
+
+
+def build_system_prompt(timestamp: int, *, life_memory: bool = False) -> str:
+    return (
+        f"{build_persona_context(timestamp)}\n\n{_CHAT_PROMPT}"
         f"{_LIFE_MEMORY_PROMPT if life_memory else ''}"
     )

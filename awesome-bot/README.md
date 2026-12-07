@@ -74,7 +74,9 @@ uv run python server.py --persona-skill-dir 'D:\project\nonebot2\awesome-bot\ski
 
 NoneBot 使用已有的 `MUSE_API_URL` 和 `MUSE_API_TOKEN`。重启 NoneBot 后可以直接在 QQ 问「你和阿棠去南京那次怎么样」，这个查询不需要输入 `/muse`。也可以让小黎根据今天的安排决定并记下一件小事，再换同一账号的另一段会话问起它。
 
-旧经历从 Skill 的参考资料中读取。新增经历保存在 Muse 的 `data/api/persona-memory.sqlite3`，同一个机器人账号的群聊和私聊共享这些角色经历。实际 QQ 聊天历史和用户长期记忆继续按原会话查询。
+旧经历从 Skill 的参考资料中读取。新增经历保存在 Muse 的 `data/api/persona-memory.sqlite3`，同一个机器人账号的群聊和私聊共享这些角色经历。实际 QQ 聊天历史、对方提过的事和对方的画像继续按原会话查询。
+
+即使没人聊天，只要 NoneBot、Muse 和小黎的 QQ 连接在运行，每天北京时间 19:00 起，小黎就会尝试推进一次自己的生活。她可以记下一个想做的计划或一件已经完成的角色经历，整个过程不会发 QQ 消息。19:00 后每半小时补查一次，当天保存过就直接跳过。设 `MUSE_AUTO_LIFE_ENABLED=false` 可以关闭定时推进，手动聊天时仍然可以回忆和续写。
 
 ## 私聊长期记忆
 

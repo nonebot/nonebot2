@@ -15,11 +15,12 @@ from pydantic import BaseModel
 class MuseConfig(BaseModel):
     muse_api_url: str = "http://127.0.0.1:8000"
     muse_api_token: str = ""
+    muse_auto_life_enabled: bool = True
 
 
 config = get_plugin_config(MuseConfig)
-_BEIJING_TIME = timezone(timedelta(hours=8))
-_TOPICS = ["家庭", "朋友", "学校", "工作", "感情", "旅行", "日常"]
+BEIJING_TIME = timezone(timedelta(hours=8))
+TOPICS = ["家庭", "朋友", "学校", "工作", "感情", "旅行", "日常"]
 PERSONA_TOOL_NAMES = {"recall_life", "remember_life"}
 
 PERSONA_TOOLS: list[ChatCompletionToolUnionParam] = [
@@ -35,7 +36,7 @@ PERSONA_TOOLS: list[ChatCompletionToolUnionParam] = [
                 "type": "object",
                 "properties": {
                     "query": {"type": "string", "maxLength": 120},
-                    "topic": {"type": "string", "enum": _TOPICS},
+                    "topic": {"type": "string", "enum": TOPICS},
                     "on_date": {"type": "string", "description": "北京时间 YYYY-MM-DD"},
                 },
                 "additionalProperties": False,
@@ -47,8 +48,8 @@ PERSONA_TOOLS: list[ChatCompletionToolUnionParam] = [
         "function": {
             "name": "remember_life",
             "description": (
-                "追加小黎今天已在角色生活中发生的事，保存后才作为经历讲述。"
-                "内容只写角色的生活，真实账号、真实联系人和计划不在此记录。"
+                "追加小黎今天的角色计划或已经发生的事，保存后按状态讲述。"
+                "内容只写小黎自己的角色生活。"
             ),
             "parameters": {
                 "type": "object",
@@ -57,12 +58,13 @@ PERSONA_TOOLS: list[ChatCompletionToolUnionParam] = [
                     "content": {"type": "string", "maxLength": 420},
                     "topics": {
                         "type": "array",
-                        "items": {"type": "string", "enum": _TOPICS},
+                        "items": {"type": "string", "enum": TOPICS},
                         "minItems": 1,
                         "maxItems": 3,
                     },
+                    "state": {"type": "string", "enum": ["planned", "done"]},
                 },
-                "required": ["title", "content", "topics"],
+                "required": ["title", "content", "topics", "state"],
                 "additionalProperties": False,
             },
         },
@@ -76,16 +78,16 @@ async def use_persona_memory(
     event: MessageEvent,
     operation: str,
 ) -> str:
-    endpoint = f"/v1/personas/xiaoli/{event.self_id}/memories"
     if name == "recall_life":
-        endpoint += "/search"
+        suffix = "/search"
         payload = arguments
     else:
+        suffix = ""
         target = (
             event.group_id if isinstance(event, GroupMessageEvent) else event.user_id
         )
         source = f"{event.message_type}:{target}:{event.time}:{event.message_id}"
-        event_day = datetime.fromtimestamp(event.time, _BEIJING_TIME).date()
+        event_day = datetime.fromtimestamp(event.time, BEIJING_TIME).date()
         payload = {
             **arguments,
             "on_date": event_day.isoformat(),
@@ -93,14 +95,24 @@ async def use_persona_memory(
         }
 
     try:
-        async with httpx.AsyncClient(
-            base_url=config.muse_api_url.rstrip("/"),
-            headers={"Authorization": f"Bearer {config.muse_api_token}"},
-            timeout=3,
-        ) as http:
-            response = await http.post(endpoint, json=payload)
-            response.raise_for_status()
-            return json.dumps(response.json(), ensure_ascii=False)
+        result = await request_life(str(event.self_id), suffix, payload)
+        return json.dumps(result, ensure_ascii=False)
     except (httpx.HTTPError, ValueError) as error:
         logger.warning("小黎生活记忆调用失败 {} {}", name, type(error).__name__)
         return '{"error":"生活记忆暂时不可用，本次操作未确认。"}'
+
+
+async def request_life(
+    persona_id: str,
+    suffix: str,
+    payload: dict[str, Any],
+) -> dict[str, Any]:
+    async with httpx.AsyncClient(
+        base_url=config.muse_api_url.rstrip("/"),
+        headers={"Authorization": f"Bearer {config.muse_api_token}"},
+        timeout=3,
+    ) as http:
+        endpoint = f"/v1/personas/xiaoli/{persona_id}/memories{suffix}"
+        response = await http.post(endpoint, json=payload)
+        response.raise_for_status()
+        return response.json()

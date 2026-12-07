@@ -15,6 +15,7 @@ from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageParam
 
 from .config import Config
+from .daily_life import install_life_schedule
 from .long_term import queue_private_messages
 from .memory import format_user_message, load_history
 from .persona_memory import PERSONA_TOOL_NAMES, PERSONA_TOOLS, use_persona_memory
@@ -24,6 +25,7 @@ from .tools import TOOLS, search_chat_messages, search_memory
 
 config = get_plugin_config(Config)
 client = AsyncOpenAI(api_key=config.chat_api_key, base_url=config.chat_base_url)
+install_life_schedule(client, config.chat_model)
 # 同一群／私聊串行回答，成功发送及保存后，下个问题才能继续读取历史。
 _conversation_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 chat = on_message(priority=99, block=True)
