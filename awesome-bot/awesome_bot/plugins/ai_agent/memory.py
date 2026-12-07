@@ -1,6 +1,7 @@
 """将近期收发记录整理成上下文；优先使用 Redis，缺失时回查 MySQL。"""
 
 import json
+from collections.abc import Collection
 from datetime import datetime, timezone
 
 from nonebot import require
@@ -27,6 +28,7 @@ def format_user_message(user_id, sender, content: str, timestamp: int, anonymous
 
 async def load_history(
     event: MessageEvent, limit: int, max_chars: int,
+    *, batch_message_ids: Collection[int] = (),
 ) -> list[ChatCompletionMessageParam]:
     group = isinstance(event, GroupMessageEvent)
     rows = await storage.api.get_recent_messages(
@@ -38,6 +40,8 @@ async def load_history(
     history: list[ChatCompletionMessageParam] = []
     remaining = max_chars
     for row in reversed(rows):
+        if row.get("message_id") in batch_message_ids:
+            continue
         content = row["text_content"] or ""
         if not content:
             segments = row["message"]

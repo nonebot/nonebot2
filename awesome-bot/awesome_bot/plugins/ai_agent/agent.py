@@ -1,13 +1,14 @@
 import asyncio
 import json
+from dataclasses import dataclass
+from typing import cast
 from weakref import WeakValueDictionary
-from nonebot import Bot
-from nonebot import get_plugin_config, logger, on_message
+
+from nonebot import Bot, get_plugin_config, logger, on_message
 from nonebot.adapters.onebot.v11 import GroupMessageEvent, MessageEvent
 from nonebot.compat import model_dump
 from openai import AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageParam
-from typing import cast
 
 from .config import Config
 from .memory import format_user_message, load_history
@@ -19,8 +20,46 @@ client = AsyncOpenAI(api_key=config.chat_api_key, base_url=config.chat_base_url)
 # 同一群／私聊串行回答，成功发送及保存后，下个问题才能继续读取历史。
 _conversation_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 chat = on_message(priority=99, block=True)
-_pending_groups: dict[str, object] = {}
-_batch_started: dict[str, float] = {}
+_QUIET_WINDOW = 0.8
+_MAX_GROUP_BATCH_WAIT = 10.0
+
+
+@dataclass
+class _PendingMessages:
+    events: list[MessageEvent]
+    last_message_at: float
+
+
+_pending_messages: dict[tuple[str, str], _PendingMessages] = {}
+
+
+async def _collect_messages(
+    key: tuple[str, str], event: MessageEvent,
+) -> list[MessageEvent] | None:
+    loop = asyncio.get_running_loop()
+    now = loop.time()
+    pending = _pending_messages.get(key)
+    if pending is not None:
+        pending.events.append(event)
+        pending.last_message_at = now
+        return None
+
+    pending = _PendingMessages([event], now)
+    _pending_messages[key] = pending
+    max_deadline = (
+        now + _MAX_GROUP_BATCH_WAIT
+        if isinstance(event, GroupMessageEvent)
+        else float("inf")
+    )
+    try:
+        while True:
+            deadline = min(pending.last_message_at + _QUIET_WINDOW, max_deadline)
+            delay = deadline - loop.time()
+            if delay <= 0:
+                return pending.events
+            await asyncio.sleep(delay)
+    finally:
+        _pending_messages.pop(key)
 
 
 @chat.handle()
@@ -32,39 +71,31 @@ async def handle_chat(bot: Bot, event: MessageEvent):
     target_id = event.group_id if group else event.user_id
     key = f"{event.self_id}:{event.message_type}:{target_id}"
 
-    ticket = object()
+    sender_key = str(event.user_id)
+    if group and event.anonymous is not None:
+        sender_key = f"anonymous:{event.anonymous.id}"
+    batch = await _collect_messages((key, sender_key), event)
+    if batch is None:
+        return
 
-    if group:
-        loop = asyncio.get_running_loop()
-        now = loop.time()
-
-        # 新消息替换旧消息的处理资格。
-        # 之前的消息已经入库，稍后由 load_history 一起读取。
-        _pending_groups[key] = ticket
-        started = _batch_started.setdefault(key, now)
-
-        # 等待 5 秒；一批消息最多积攒 25 秒。
-        delay = max(0.0, min(5.0, started + 25.0 - now))
-        await asyncio.sleep(delay)
-
+    latest = batch[-1]
     lock = _conversation_locks.setdefault(key, asyncio.Lock())
 
     async with lock:
-        # 等待期间有更新的消息，本次就不用处理了。
-        if group and _pending_groups.get(key) is not ticket:
-            return
-
-        if group:
-            # 下一批消息重新计算最长等待时间。
-            _batch_started.pop(key, None)
         try:
             history = await load_history(
-                event, config.chat_history_limit, config.chat_history_max_chars,
+                latest, config.chat_history_limit, config.chat_history_max_chars,
+                batch_message_ids={item.message_id for item in batch},
             )
-            user_text = format_user_message(
-                str(event.user_id), model_dump(event.sender), event.get_plaintext(),
-                event.time,
-                model_dump(event.anonymous) if group and event.anonymous else None,
+            user_text = "\n".join(
+                format_user_message(
+                    str(item.user_id), model_dump(item.sender), item.get_plaintext(),
+                    item.time,
+                    model_dump(item.anonymous)
+                    if isinstance(item, GroupMessageEvent) and item.anonymous
+                    else None,
+                )
+                for item in batch
             )
             messages: list[ChatCompletionMessageParam] = [
                 {"role": "system", "content": SYSTEM_PROMPT},
@@ -87,7 +118,7 @@ async def handle_chat(bot: Bot, event: MessageEvent):
                     if not isinstance(query, str) or not query.strip():
                         raise ValueError("查询词必须是非空字符串")
                     logger.info(f"模型请求调用工具：{call.function.name}")
-                    result = await search_chat_messages(query=query, event=event)
+                    result = await search_chat_messages(query=query, event=latest)
                     logger.info(f"聊天记录检索返回 {len(json.loads(result)['messages'])} 条")
                     messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
                 response = await client.chat.completions.create(
