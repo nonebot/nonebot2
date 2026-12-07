@@ -11,10 +11,12 @@ from nonebot import get_plugin_config, logger, on_message
 from nonebot.adapters.onebot.v11 import (
     Bot,
     GroupMessageEvent,
+    Message,
     MessageEvent,
     MessageSegment,
     PrivateMessageEvent,
 )
+from nonebot.adapters.onebot.v11.exception import ActionFailed
 from nonebot.compat import model_dump
 from nonebot.typing import T_State
 from openai import AsyncOpenAI
@@ -36,6 +38,15 @@ from .persona_memory import PERSONA_TOOL_NAMES, PERSONA_TOOLS, use_persona_memor
 from .persona_memory import config as persona_config
 from .prompts import build_system_prompt
 from .tools import TOOLS, search_memory
+from .voice import (
+    VOICE_COMMAND,
+    VoiceNotUnderstoodError,
+    is_voice_command,
+    synthesize_voice,
+    transcribe_voice,
+    voice_segment,
+)
+from .voice import config as voice_config
 
 config = get_plugin_config(Config)
 client = AsyncOpenAI(api_key=config.chat_api_key, base_url=config.chat_base_url)
@@ -46,6 +57,7 @@ _group_requests: dict[str, int] = {}
 _QUIET_WINDOW = 0.8
 _GROUP_SILENCE = "<NO_REPLY>"
 _OPTIONAL_GROUP_REPLY_SECONDS = 5.0
+_CHAT_UNAVAILABLE = "聊天暂时出了点问题，等会儿再试试。"
 
 
 def _should_answer(event: MessageEvent) -> bool:
@@ -65,7 +77,9 @@ def _remaining(deadline: float) -> float:
 
 
 @asynccontextmanager
-async def _reply_slot(lock: asyncio.Lock, deadline: float | None) -> AsyncIterator[None]:
+async def _reply_slot(
+    lock: asyncio.Lock, deadline: float | None,
+) -> AsyncIterator[None]:
     if deadline is None:
         await lock.acquire()
     else:
@@ -151,7 +165,11 @@ async def _answer(
         tools.extend(PERSONA_TOOLS)
     if isinstance(event, GroupMessageEvent):
         tools.append(MENTION_TOOL)
-    model_client = client.with_options(max_retries=0) if isinstance(event, GroupMessageEvent) else client
+    model_client = (
+        client.with_options(max_retries=0)
+        if isinstance(event, GroupMessageEvent)
+        else client
+    )
     mentions: list[int] = []
     tool_choice = "auto"
     for turn in range(3):
@@ -199,20 +217,38 @@ async def _reply_to_messages(
         event, config.chat_history_limit, config.chat_history_max_chars,
         batch_message_ids={item.message_id for item in batch},
     )
-    user_text = "\n".join(
-        format_user_message(
-            str(item.user_id),
-            model_dump(item.sender),
+    lines = []
+    for item in batch:
+        content = (
             group_message_text(item)
             if isinstance(item, GroupMessageEvent)
-            else item.get_plaintext(),
-            item.time,
-            model_dump(item.anonymous)
-            if isinstance(item, GroupMessageEvent) and item.anonymous
-            else None,
+            else item.get_plaintext()
         )
-        for item in batch
-    )
+        if is_voice_command(content):
+            content = content.lstrip().removeprefix(VOICE_COMMAND).strip()
+            content = content or "给我简短地打个招呼。"
+        if (record := voice_segment(item)) is not None:
+            transcript = await transcribe_voice(bot, item, record)
+            if transcript:
+                content = f"{content}\n[语音转写] {transcript}".strip()
+            elif content.strip():
+                content = f"{content}\n[语音未识别]"
+            else:
+                continue
+        lines.append(
+            format_user_message(
+                str(item.user_id),
+                model_dump(item.sender),
+                content,
+                item.time,
+                model_dump(item.anonymous)
+                if isinstance(item, GroupMessageEvent) and item.anonymous
+                else None,
+            ),
+        )
+    if not lines:
+        raise VoiceNotUnderstoodError
+
     prompt = build_system_prompt(
         event.time, life_memory=bool(persona_config.muse_api_token),
     )
@@ -222,10 +258,11 @@ async def _reply_to_messages(
             f"\n\n本条群消息的发送者是{target}。"
         )
         if must_reply:
-            prompt += "这条消息明确 @ 了你，请回复这条消息。"
+            prompt += "这条消息是在和你交流，请回复这条消息。"
         else:
             prompt += (
-                "这条消息没有 @ 你。只在自然接得上、对方在和你交流，或你确实有用的话可说时回应。"
+                "这条消息没有 @ 你。只在自然接得上、对方在和你交流，"
+                "或你确实有用的话可说时回应。"
                 f"决定保持安静时，只输出 {_GROUP_SILENCE}，无需调用工具。"
             )
         prompt += (
@@ -236,9 +273,95 @@ async def _reply_to_messages(
     messages: list[ChatCompletionMessageParam] = [
         {"role": "system", "content": prompt},
         *history,
-        {"role": "user", "content": user_text},
+        {"role": "user", "content": "\n".join(lines)},
     ]
     return await _answer(bot, messages, event)
+
+
+async def _generate_reply(
+    bot: Bot,
+    event: MessageEvent,
+    batch: Sequence[MessageEvent],
+    *,
+    must_reply: bool,
+    deadline: float | None,
+) -> tuple[str | None, list[int], bool]:
+    if (
+        isinstance(event, GroupMessageEvent)
+        and voice_segment(event) is None
+        and not event.get_plaintext().strip()
+    ):
+        return ("在呢，咋啦？" if must_reply else None), [], True
+
+    try:
+        response = _reply_to_messages(bot, event, batch, must_reply=must_reply)
+        if deadline is None:
+            text, mentions = await response
+        else:
+            text, mentions = await asyncio.wait_for(
+                response, timeout=_remaining(deadline),
+            )
+    except VoiceNotUnderstoodError:
+        text = "这条语音我没听清，可以发文字给我吗？" if must_reply else None
+        return text, [], False
+    except Exception as exc:
+        if deadline is not None and (
+            isinstance(exc, asyncio.TimeoutError) or not _remaining(deadline)
+        ):
+            raise asyncio.TimeoutError from exc
+        logger.exception("聊天或记忆检索失败")
+    else:
+        if text and text.strip() and text.strip() != _GROUP_SILENCE:
+            return text, mentions, True
+        if must_reply:
+            logger.warning("模型没有返回文字")
+    return (_CHAT_UNAVAILABLE if must_reply else None), [], False
+
+
+async def _reply_messages(
+    text: str,
+    mentions: list[int],
+    *,
+    speak: bool,
+    voice_requested: bool,
+    deadline: float | None,
+) -> list[Message]:
+    messages = []
+    if speak:
+        # 给群聊发送预留时间，合成服务超时后仍可回文字。
+        timeout = None if deadline is None else _remaining(deadline) - 1
+        if speech := await synthesize_voice(text, timeout=timeout):
+            messages.append(reply_segments(speech, mentions))
+        elif voice_requested:
+            text = f"语音暂时发不出去，我先用文字回你。\n{text}"
+    messages.append(reply_segments(MessageSegment.text(text), mentions))
+    return messages
+
+
+async def _send_reply(
+    bot: Bot,
+    event: MessageEvent,
+    state: T_State,
+    messages: Sequence[Message],
+    deadline: float | None,
+) -> None:
+    for message in messages:
+        options = {}
+        if deadline is not None:
+            remaining = _remaining(deadline)
+            if not remaining:
+                raise asyncio.TimeoutError
+            options["_timeout"] = remaining
+        if isinstance(event, GroupMessageEvent):
+            options["reply_message"] = should_quote_group_reply(event, state)
+        try:
+            await bot.send(event, message, **options)
+        except ActionFailed:
+            if not any(segment.type == "record" for segment in message):
+                raise
+            logger.warning("NapCat 拒绝发送语音，改用文字回复")
+        else:
+            return
 
 
 @chat.handle()
@@ -264,7 +387,17 @@ async def handle_chat(bot: Bot, event: MessageEvent, state: T_State) -> None:
         return
 
     latest = batch[-1]
-    must_reply = not group or _mentions_bot(event)
+    voice_input = any(voice_segment(item) is not None for item in batch)
+    voice_requested = any(is_voice_command(item.get_plaintext()) for item in batch)
+    reply_sender = event.reply.sender.user_id if event.reply else None
+    must_reply = (
+        not group or _mentions_bot(event) or voice_requested
+        or (voice_input and reply_sender == event.self_id)
+    )
+    speak = (
+        voice_requested or voice_config.voice_reply_mode == "always"
+        or (voice_input and voice_config.voice_reply_mode == "voice_input")
+    )
     deadline = None
     if group:
         budget = config.group_reply_timeout_seconds
@@ -286,50 +419,18 @@ async def handle_chat(bot: Bot, event: MessageEvent, state: T_State) -> None:
     try:
         async with _reply_slot(lock, deadline):
             stage = "生成"
-            mentions: list[int] = []
-            try:
-                if group and not latest.get_plaintext().strip():
-                    if not must_reply:
-                        return
-                    text = "在呢，咋啦？"
-                else:
-                    response = _reply_to_messages(
-                        bot, latest, batch, must_reply=must_reply,
-                    )
-                    if deadline is None:
-                        text, mentions = await response
-                    else:
-                        text, mentions = await asyncio.wait_for(
-                            response, timeout=_remaining(deadline),
-                        )
-                if not text or not text.strip() or text.strip() == _GROUP_SILENCE:
-                    if not must_reply:
-                        return
-                    raise ValueError("模型没有返回文字。")
-            except Exception as exc:
-                if deadline is not None and (
-                    isinstance(exc, asyncio.TimeoutError) or not _remaining(deadline)
-                ):
-                    raise asyncio.TimeoutError from exc
-                logger.exception("聊天或记忆检索失败")
-                if not must_reply:
-                    return
-                text = "聊天暂时出了点问题，等会儿再试试。"
-                mentions = []
-            if isinstance(latest, GroupMessageEvent):
-                stage = "发送"
-                assert deadline is not None
-                remaining = _remaining(deadline)
-                if not remaining:
-                    raise asyncio.TimeoutError
-                await bot.send(
-                    latest,
-                    reply_segments(text, mentions),
-                    reply_message=should_quote_group_reply(latest, state),
-                    _timeout=remaining,
-                )
-            else:
-                await chat.send(MessageSegment.text(text))
+            text, mentions, can_speak = await _generate_reply(
+                bot, latest, batch, must_reply=must_reply, deadline=deadline,
+            )
+            if text is None:
+                return
+            stage = "语音合成"
+            messages = await _reply_messages(
+                text, mentions, speak=speak and can_speak,
+                voice_requested=voice_requested, deadline=deadline,
+            )
+            stage = "发送"
+            await _send_reply(bot, latest, state, messages, deadline)
     except asyncio.TimeoutError:
         if deadline is None:
             raise

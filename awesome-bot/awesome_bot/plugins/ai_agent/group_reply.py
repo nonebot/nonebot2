@@ -113,9 +113,9 @@ async def resolve_mention(
     return {"status": "not_found", "detail": "当前群没有找到对应成员。"}
 
 
-def reply_segments(text: str, mentions: list[int]) -> Message:
+def reply_segments(content: MessageSegment, mentions: list[int]) -> Message:
     segments = Message()
     for qq in dict.fromkeys(mentions):
         segments += MessageSegment.at(qq) + MessageSegment.text(" ")
-    segments += MessageSegment.text(text)
+    segments += content
     return segments

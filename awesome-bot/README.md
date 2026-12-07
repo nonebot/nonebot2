@@ -60,6 +60,16 @@ xvfb-run -a "$HOME/Napcat/opt/QQ/qq" --no-sandbox
 
 群消息里 @ 小黎会进入回复队列。群聊回复默认从 OneBot 事件时间起计 **12 秒**，普通群消息的接话最多等 **5 秒**。排队或生成超过时限就结束这轮。发送前如果原消息仍是群里最新收到的消息，她会直接回复。如果群里已经收到更新的消息，她会引用原消息。只 @ 她也会回应。小黎可以按 QQ 号或群名片在当前群中确认并 @ 成员，例如告诉她「@小黎，帮我 @张三 说会议改到三点」。私聊直接发消息即可。群消息仍会记录下来，供她回答群聊问题时参考。
 
+## QQ 语音
+
+在私聊里直接发 QQ 语音即可。群里 @ 小黎或用语音回复她的消息，会进入回复队列。普通群语音也适用群聊的接话规则。
+
+- **听语音**。`.env` 默认使用 `VOICE_STT_PROVIDER=napcat`，通过 NapCat 的 `fetch_ptt_text` 识别。需要单独的识别服务时，改成 `openai`，填写 `VOICE_STT_BASE_URL`、`VOICE_STT_API_KEY` 和 `VOICE_STT_MODEL`。录音会发送到你指定的识别服务。
+- **发语音**。填写 `VOICE_TTS_API_KEY`。服务地址、模型和音色分别由 `VOICE_TTS_BASE_URL`、`VOICE_TTS_MODEL` 和 `VOICE_TTS_VOICE` 设置，服务需支持 OpenAI 兼容的 `/audio/speech` 并返回 MP3。NapCat 会把音频发送为可播放的 QQ 语音条。
+- **选择怎样回复**。`VOICE_REPLY_MODE=voice_input` 默认只对语音消息使用语音回复。`always` 尽量都用语音，`command` 只响应 `/语音`。任何模式下都可以发 `/语音 你今天怎么样` 主动要求语音。合成不可用或群聊剩余时间不足时，小黎会使用文字回复。
+
+可将语音配置从 `.env.example` 复制到 `.env`，修改后重启 `nb run`。语音转写用于当前回复，聊天记录保留 QQ 原始语音消息段。
+
 ## QQ 中使用 Muse-Autoskill
 
 在 `D:\project\agent-projects\muse_autoskill` 中运行 `uv run python server.py`，然后在 `awesome-bot` 目录启动或重启 `nb run`。两边的 `.env` 使用同一个 `MUSE_API_TOKEN`，在机器人侧用 `MUSE_ALLOWED_USERS` 配置可使用命令的 QQ 账号。

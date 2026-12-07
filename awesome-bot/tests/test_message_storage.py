@@ -157,6 +157,16 @@ class MessageTests(unittest.IsolatedAsyncioTestCase):
         self.pool.fetch_val.assert_awaited_once()
         self.cache_update.assert_awaited_once()
 
+    async def test_voice_send_fallback_keeps_segment_without_inline_audio(self):
+        self.bot.get_msg.side_effect = RuntimeError('获取失败')
+        outgoing = Message('[CQ:record,file=base64://YXVkaW8=]')
+        await messages.handle_sent_message(
+            self.bot, None, 'send_private_msg', {'user_id': 111, 'message': outgoing},
+            {'message_id': 17},
+        )
+        self.assertEqual(json.loads(self.saved()['message']), [{'type': 'record', 'data': {}}])
+        self.assertEqual(outgoing[0].data['file'], 'base64://YXVkaW8=')
+
     async def test_sql_failure_does_not_update_cache_or_vector(self):
         self.pool.execute.side_effect = RuntimeError('SQL unavailable')
         await messages.handle_message(event())

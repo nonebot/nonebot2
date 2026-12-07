@@ -52,6 +52,13 @@ async def _save_message(
     reply_id = next(
         (int(seg.data["id"]) for seg in message if seg.type == "reply"), None,
     )
+    stored_segments = []
+    for seg in message:
+        fields = seg.data
+        if seg.type == "record" and str(fields.get("file", "")).startswith("base64://"):
+            # get_msg 失败时发送回调可能只有内联语音，数据库只留消息段。
+            fields = {key: value for key, value in fields.items() if key != "file"}
+        stored_segments.append({"type": seg.type, "data": fields})
     values: dict[str, Any] = {
         "conversation_id": conversation_id,
         "self_id": str(data["self_id"]),
@@ -61,9 +68,7 @@ async def _save_message(
         "time": int(data["time"]),
         "post_type": data.get("post_type"),
         "sub_type": data.get("sub_type"),
-        "message": json.dumps(
-            [{"type": seg.type, "data": seg.data} for seg in message], ensure_ascii=False,
-        ),
+        "message": json.dumps(stored_segments, ensure_ascii=False),
         "raw_message": data.get("raw_message"),
         "font": data.get("font"),
         "sender": json.dumps(data["sender"], ensure_ascii=False)

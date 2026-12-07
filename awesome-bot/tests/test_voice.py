@@ -1,0 +1,95 @@
+"""Exercise the voice APIs with a simulated OneBot and HTTP transport."""
+
+import json
+from base64 import b64encode
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import AsyncMock, patch
+
+import httpx
+from nonebot.adapters.onebot.v11 import MessageSegment, PrivateMessageEvent
+from openai import AsyncOpenAI
+from pydantic import SecretStr
+
+SOURCE = Path(__file__).resolve().parents[1] / "awesome_bot/plugins/ai_agent/voice.py"
+SPEC = spec_from_file_location("_voice_test_subject", SOURCE)
+assert SPEC is not None and SPEC.loader is not None
+voice = module_from_spec(SPEC)
+with patch("nonebot.get_plugin_config", side_effect=lambda model: model()):
+    SPEC.loader.exec_module(voice)
+
+
+class VoiceTests(IsolatedAsyncioTestCase):
+    async def test_napcat_transcribes_by_message_id(self) -> None:
+        bot = SimpleNamespace(call_api=AsyncMock(return_value={"text": " 你好小黎 "}))
+        event = PrivateMessageEvent.model_construct(message_id=17)
+        segment = MessageSegment.record("voice-id")
+
+        self.assertEqual(await voice.transcribe_voice(bot, event, segment), "你好小黎")
+        bot.call_api.assert_awaited_once_with(
+            "fetch_ptt_text", message_id=17, _timeout=10
+        )
+
+    async def test_openai_receives_audio_and_returns_qq_record(self) -> None:
+        requests = []
+        audio = b"ID3-audio-sample"
+
+        async def route(request: httpx.Request) -> httpx.Response:
+            requests.append((request.url.path, await request.aread()))
+            if request.url.path.endswith("/transcriptions"):
+                return httpx.Response(200, json={"text": "语音识别结果"})
+            return httpx.Response(
+                200, content=audio, headers={"content-type": "audio/mpeg"}
+            )
+
+        def make_client(
+            *,
+            base_url: str,
+            api_key: str,
+            timeout: float,
+            max_retries: int,
+        ) -> AsyncOpenAI:
+            return AsyncOpenAI(
+                base_url=base_url,
+                api_key=api_key,
+                timeout=timeout,
+                max_retries=max_retries,
+                http_client=httpx.AsyncClient(transport=httpx.MockTransport(route)),
+            )
+
+        bot = SimpleNamespace(
+            get_record=AsyncMock(return_value={"base64": b64encode(audio).decode()}),
+        )
+        config = voice.VoiceConfig(
+            voice_stt_provider="openai",
+            voice_stt_api_key=SecretStr("test-stt"),
+            voice_tts_api_key=SecretStr("test-tts"),
+        )
+        event = PrivateMessageEvent.model_construct(message_id=17)
+        segment = MessageSegment.record("voice-id")
+        with (
+            patch.object(voice, "config", config),
+            patch.object(voice, "AsyncOpenAI", side_effect=make_client),
+        ):
+            self.assertEqual(
+                await voice.transcribe_voice(bot, event, segment), "语音识别结果"
+            )
+            speech = await voice.synthesize_voice("你好小黎")
+
+        bot.get_record.assert_awaited_once_with(
+            file="voice-id", out_format="mp3", _timeout=10
+        )
+        self.assertEqual(requests[0][0], "/v1/audio/transcriptions")
+        self.assertIn(audio, requests[0][1])
+        self.assertEqual(requests[1][0], "/v1/audio/speech")
+        self.assertEqual(json.loads(requests[1][1])["voice"], "coral")
+        self.assertEqual(speech, MessageSegment.record(audio))
+
+    async def test_empty_tts_key_and_expired_budget_skip_synthesis(self) -> None:
+        with patch.object(voice, "AsyncOpenAI") as client:
+            self.assertIsNone(await voice.synthesize_voice("你好"))
+            with patch.object(voice.config, "voice_tts_api_key", SecretStr("test")):
+                self.assertIsNone(await voice.synthesize_voice("你好", timeout=0))
+            client.assert_not_called()
