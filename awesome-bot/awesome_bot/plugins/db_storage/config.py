@@ -21,3 +21,4 @@ class Config(BaseModel):
     embedding_cpu_threads: int
     embedding_query_prefix: str
     rag_top_k: int = Field(default=10, ge=1, le=20)
+    rag_recent_message_limit: int = Field(default=200, ge=1, le=1000)

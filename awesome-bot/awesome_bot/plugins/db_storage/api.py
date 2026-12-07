@@ -15,6 +15,7 @@ from .chroma.messages import search_messages
 from .config import Config
 from .mysql.connection import mysql_pool
 from .mysql.queries import get_message_by_id as get_message_by_id_mysql
+from .mysql.queries import get_recent_message_ids
 from .redis.messages import get_recent_messages
 from .schemas import ConversationScope, MemoryHit
 
@@ -71,8 +72,10 @@ async def search_chat_messages(
     scope: ConversationScope,
     query: str,
     top_k: int | None = None,
+    *,
+    exclude_message_id: int | None = None,
 ) -> list[dict]:
-    """召回最多 10 条候选，按向量顺序返回通过 MySQL 校验的消息。"""
+    """在当前会话最近的消息中召回最多 10 条，回查有效原文。"""
     trace_id = uuid4().hex[:12]
     logger.debug(
         "[RAG:{}] 开始检索 query={} scope={}",
@@ -84,7 +87,17 @@ async def search_chat_messages(
     if type(top_k) is not int or not 1 <= top_k <= 20:
         raise ValueError("top_k 必须是 1 到 20 的整数")
     top_k = min(top_k, 10)
-    result = await search_messages(scope=scope, query=query, top_k=top_k)
+    if not query.strip():
+        raise ValueError("查询内容不能为空")
+    message_record_ids = await get_recent_message_ids(
+        scope, config.rag_recent_message_limit, exclude_message_id=exclude_message_id,
+    )
+    if not message_record_ids:
+        return []
+    eligible = set(message_record_ids)
+    result = await search_messages(
+        scope=scope, query=query, top_k=top_k, message_record_ids=message_record_ids,
+    )
     logger.debug(
         "[RAG:{}] 向量召回 ids={} distances={}",
         trace_id,
@@ -111,6 +124,8 @@ async def search_chat_messages(
             )
             continue
         message_record_id = int(metadata["message_record_id"])
+        if message_record_id not in eligible:
+            continue
         if message_record_id in seen:
             logger.debug(
                 "[RAG:{}] 过滤重复记录 id={}", trace_id, message_record_id,
@@ -177,7 +192,7 @@ async def search_chat_messages(
             item["content"][:80],
         )
     logger.info(
-        "[RAG:{}] 检索完成：召回 {} 条，返回 {} 条",
-        trace_id, len(metadatas), len(messages),
+        "[RAG:{}] 检索完成：窗口 {} 条，召回 {} 条，返回 {} 条",
+        trace_id, len(message_record_ids), len(metadatas), len(messages),
     )
     return messages

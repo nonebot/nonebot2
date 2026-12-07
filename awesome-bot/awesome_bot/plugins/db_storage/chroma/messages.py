@@ -2,6 +2,11 @@ from ..schemas import ConversationScope
 from .connection import run
 from .embeddings import encode
 
+
+def _record_id(scope: ConversationScope, message_record_id: int) -> str:
+    return f"message:{scope.self_id}:{scope.message_type}:{scope.conversation_id}:{message_record_id}"
+
+
 async def upsert_message(
     scope: ConversationScope,
     message_record_id: int,
@@ -15,10 +20,7 @@ async def upsert_message(
         return False
 
     # 同一条消息始终使用相同的索引 ID
-    identifier = (
-        f"message:{scope.self_id}:{scope.message_type}:"
-        f"{scope.conversation_id}:{message_record_id}"
-    )
+    identifier = _record_id(scope, message_record_id)
 
     def write(collection):
         # BGE 将文字转换成向量
@@ -47,12 +49,17 @@ async def search_messages(
     scope: ConversationScope,
     query: str,
     top_k: int = 10,
+    *,
+    message_record_ids: list[int],
 ):
     query = query.strip()
     if not query:
         raise ValueError("查询内容不能为空")
     if type(top_k) is not int or not 1 <= top_k <= 100:
         raise ValueError("召回数量必须是 1 到 100 的整数")
+    if not message_record_ids:
+        return {"ids": [[]], "documents": [[]], "metadatas": [[]], "distances": [[]]}
+    vector_ids = [_record_id(scope, record) for record in message_record_ids]
 
     def search(collection):
         count = collection.count()
@@ -61,7 +68,8 @@ async def search_messages(
         vectors = encode([query], query=True)
         results = collection.query(
             query_embeddings=vectors,
-            n_results=min(top_k, count),
+            ids=vector_ids,
+            n_results=min(top_k, count, len(vector_ids)),
             where={
                 "$and": [
                     {"record_type": "message"},

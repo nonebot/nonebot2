@@ -6,6 +6,27 @@ from ..schemas import ConversationScope
 from .connection import mysql_pool
 
 
+async def get_recent_message_ids(
+    scope: ConversationScope, limit: int, *, exclude_message_id: int | None = None,
+) -> list[int]:
+    """最近的可见历史消息，只读取 Chroma 需要的 MySQL 内部 ID。"""
+    table = "private_messages" if scope.message_type == "private" else "group_messages"
+    rows = await mysql_pool.fetch_all(
+        query=f"""
+            SELECT id FROM {table}
+            WHERE conversation_id = :conversation_id AND self_id = :self_id
+              AND message_type = :message_type AND recalled_at IS NULL
+              AND (:exclude_message_id IS NULL OR message_id IS NULL
+                   OR message_id <> :exclude_message_id)
+            ORDER BY `time` DESC, id DESC LIMIT :limit
+        """,
+        values={
+            **scope.model_dump(), "exclude_message_id": exclude_message_id, "limit": limit,
+        },
+    )
+    return [row["id"] for row in rows]
+
+
 async def get_message_by_id(scope: ConversationScope, message_record_id: int):
     table = "private_messages" if scope.message_type == "private" else "group_messages"
     anonymous = "NULL AS anonymous" if scope.message_type == "private" else "anonymous"

@@ -21,7 +21,7 @@ from .memory import format_user_message, load_history
 from .persona_memory import PERSONA_TOOL_NAMES, PERSONA_TOOLS, use_persona_memory
 from .persona_memory import config as persona_config
 from .prompts import build_system_prompt
-from .tools import TOOLS, search_chat_messages, search_memory
+from .tools import TOOLS, search_memory
 
 config = get_plugin_config(Config)
 client = AsyncOpenAI(api_key=config.chat_api_key, base_url=config.chat_base_url)
@@ -76,7 +76,6 @@ async def _answer(
 ) -> str | None:
     persona_enabled = bool(persona_config.muse_api_token)
     tools = TOOLS + PERSONA_TOOLS if persona_enabled else TOOLS
-    chat_searches = {"search_memory": search_memory, "search_chat_history": search_chat_messages}
     tool_choice = "auto"
     for turn in range(3):
         response = await client.chat.completions.create(
@@ -95,11 +94,11 @@ async def _answer(
             if not isinstance(arguments, dict):
                 raise ValueError("工具参数格式错误")
             logger.info("模型请求调用工具：{}", name)
-            if name in chat_searches:
+            if name == "search_memory":
                 query = arguments.get("query")
                 if not isinstance(query, str) or not query.strip():
                     raise ValueError("查询词必须是非空字符串")
-                result = await chat_searches[name](query=query.strip(), event=event)
+                result = await search_memory(query=query.strip(), event=event)
                 results = json.loads(result)
                 logger.info(
                     "检索返回 {} 条记忆、{} 条原始消息",

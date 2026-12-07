@@ -111,12 +111,15 @@ Chroma 数据保存在 `CHROMA_PATH`，使用独立集合 `CHROMA_COLLECTION`。
 
 ### 聊天记录检索
 
-Agent 的 `search_memory` 工具调用 `api.search_chat_messages`。该接口从 Chroma 召回最多
-10 条消息，限定机器人、会话、消息类型和 `record_type=message`，再回查 MySQL，过滤已删除、
-已标记撤回、索引正文过期及重复 ID。有效消息按 Chroma 返回顺序输出，候选不足时返回实际有效数量。
+Agent 的 `search_memory` 工具先查当前私聊的相关长期记忆，找不到时才调用
+`api.search_chat_messages`。群聊直接查当前群的近期历史。原始检索先用 MySQL 获取当前
+会话最近 200 条可见历史消息的 ID，排除当前提问，再用这些 ID 限制 Chroma 的搜索范围。
+最多召回 10 条并回查 MySQL，过滤已删除、已撤回、索引正文过期及重复 ID。有效消息按
+Chroma 返回顺序输出，候选不足时返回实际有效数量。
 `RAG_TOP_K` 默认为 10，调用方可通过 `top_k` 覆盖默认值，两者均以 10 条为召回上限。
 
 ```dotenv
+RAG_RECENT_MESSAGE_LIMIT=200
 RAG_TOP_K=10
 ```
 
@@ -160,7 +163,7 @@ hits = await storage.api.search_memories(scope, "之前聊过的兴趣爱好", t
 ## 当前边界
 
 私聊已接入 `memories` 和 `memory_sources`，来源取自同一会话已入库的 OneBot 消息。
-`search_memory` 优先读取有效的提炼记忆，`search_chat_history` 可以直接查原始聊天。
+`search_memory` 优先读取相关且有效的提炼记忆，再按需检索近期原始聊天。
 原始消息和提炼记忆使用不同的 Chroma 记录类型。群聊只使用原始历史，未接入自动提炼。
 OneBot `friend_recall` 会标记来源撤回，并停用引用该来源的记忆。
 直接在 MySQL 删除消息不会自动删除对应向量，但检索回查会过滤已不存在的消息。

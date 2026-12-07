@@ -12,7 +12,7 @@ PACKAGE = '_chat_retrieval_subject'
 package = types.ModuleType(PACKAGE)
 package.__path__ = [str(ROOT)]
 sys.modules[PACKAGE] = package
-config = types.SimpleNamespace(rag_top_k=10)
+config = types.SimpleNamespace(rag_top_k=10, rag_recent_message_limit=200)
 
 
 def stub(name, **attributes):
@@ -50,8 +50,11 @@ class RetrievalTests(unittest.IsolatedAsyncioTestCase):
         self.scope = Scope(self_id='999', message_type='group', conversation_id=10)
         self.search = AsyncMock(return_value=candidates([1, 2, 3]))
         self.sql = AsyncMock(side_effect=lambda *, scope, message_record_id: hit(message_record_id))
+        self.record_ids = list(range(1, 201))
+        self.recent_ids = AsyncMock(return_value=self.record_ids)
         self.patches = [patch.object(api, 'search_messages', self.search),
-                        patch.object(api, 'get_message_by_id_mysql', self.sql)]
+                        patch.object(api, 'get_message_by_id_mysql', self.sql),
+                        patch.object(api, 'get_recent_message_ids', self.recent_ids)]
         for item in self.patches:
             item.start()
 
@@ -61,7 +64,9 @@ class RetrievalTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_passes_top_k_to_chroma_and_preserves_vector_order(self):
         result = await api.search_chat_messages(self.scope, '问题', top_k=2)
-        self.search.assert_awaited_once_with(scope=self.scope, query='问题', top_k=2)
+        self.search.assert_awaited_once_with(
+            scope=self.scope, query='问题', top_k=2, message_record_ids=self.record_ids,
+        )
         self.assertEqual([row['message_record_id'] for row in result], [1, 2])
         self.assertEqual(result[0]['retrieval_rank'], 1)
         self.assertEqual(result[1]['vector_distance'], .01)
@@ -77,7 +82,9 @@ class RetrievalTests(unittest.IsolatedAsyncioTestCase):
     async def test_default_returns_ten(self):
         self.search.return_value = candidates(range(1, 16))
         result = await api.search_chat_messages(self.scope, '问题')
-        self.search.assert_awaited_once_with(scope=self.scope, query='问题', top_k=10)
+        self.search.assert_awaited_once_with(
+            scope=self.scope, query='问题', top_k=10, message_record_ids=self.record_ids,
+        )
         self.assertEqual(self.sql.await_count, 10)
         self.assertEqual([row['message_record_id'] for row in result], list(range(1, 11)))
 
@@ -130,6 +137,22 @@ class RetrievalTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await api.search_chat_messages(self.scope, '问题'), [])
         self.sql.assert_not_awaited()
 
+    async def test_search_window_is_scoped_and_ignores_candidates_outside_it(self):
+        self.recent_ids.return_value = [2]
+        self.search.return_value = candidates([201, 2])
+        result = await api.search_chat_messages(self.scope, '问题', exclude_message_id=-1001)
+        self.recent_ids.assert_awaited_once_with(self.scope, 200, exclude_message_id=-1001)
+        self.search.assert_awaited_once_with(
+            scope=self.scope, query='问题', top_k=10, message_record_ids=[2],
+        )
+        self.assertEqual([row['message_record_id'] for row in result], [2])
+        self.sql.assert_awaited_once_with(scope=self.scope, message_record_id=2)
+
+    async def test_empty_recent_window_skips_chroma(self):
+        self.recent_ids.return_value = []
+        self.assertEqual(await api.search_chat_messages(self.scope, '问题'), [])
+        self.search.assert_not_awaited()
+
     async def test_invalid_top_k_skips_chroma(self):
         for size in [0, 21, True]:
             with self.assertRaises(ValueError):
@@ -151,11 +174,13 @@ class VectorRecallTests(unittest.IsolatedAsyncioTestCase):
             return operation(collection)
 
         scope = Scope(self_id='999', message_type='private', conversation_id=7)
+        ids = list(range(10, 21))
         with patch.object(vectors, 'run', run), patch.object(vectors, 'encode', return_value=[[1, 0]]) as encode:
-            await vectors.search_messages(scope, ' 问题 ')
+            await vectors.search_messages(scope, ' 问题 ', message_record_ids=ids)
         encode.assert_called_once_with(['问题'], query=True)
         arguments = collection.query.call_args.kwargs
         self.assertEqual(arguments['n_results'], 10)
+        self.assertEqual(arguments['ids'], [f'message:999:private:7:{i}' for i in ids])
         self.assertEqual(arguments['where']['$and'], [
             {'record_type': 'message'}, {'self_id': '999'},
             {'message_type': 'private'}, {'conversation_id': '7'},
@@ -169,7 +194,7 @@ class VectorRecallTests(unittest.IsolatedAsyncioTestCase):
 
         scope = Scope(self_id='999', message_type='group', conversation_id=7)
         with patch.object(vectors, 'run', run), patch.object(vectors, 'encode') as encode:
-            result = await vectors.search_messages(scope, '问题')
+            result = await vectors.search_messages(scope, '问题', message_record_ids=[1])
         self.assertEqual(result['metadatas'], [[]])
         encode.assert_not_called()
         collection.query.assert_not_called()
