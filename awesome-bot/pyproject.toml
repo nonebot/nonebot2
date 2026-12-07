@@ -8,6 +8,7 @@ dependencies = [
     "chromadb==1.5.9",
     "databases[aiomysql,aiosqlite,asyncpg]>=0.9.0",
     "elasticsearch[async]>=9.5.1",
+    "httpx>=0.28,<1",
     "nonebot-adapter-onebot>=2.4,<3",
     "nonebot-plugin-alconna>=0.62.1",
     "nonebot-plugin-apscheduler>=0.5.0",

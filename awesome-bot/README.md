@@ -7,6 +7,63 @@
 3. writing your plugins under `awesome_bot/plugins` folder.
 4. run your bot using `nb run --reload` .
 
+## 启动 NapCat
+
+### Windows
+
+先解压 Windows 一键包，并完成安装。当前机器的启动器位于下载目录下的 `NapCat.Shell.Windows.OneKey\NapCat.52230.Shell`。
+
+在 Windows PowerShell 中执行：
+
+```powershell
+& 'D:\project\nonebot2\awesome-bot\napcat.bat'
+```
+
+也可以在资源管理器里双击本目录的 `napcat.bat`。脚本启动 NapCat 后，会等待 WebUI 就绪并打开 [WebUI](http://127.0.0.1:6099/webui/)。网页需要 Token 时，从 NapCat 的启动窗口查看。
+
+如果 NapCat 装在其他位置，先在同一个 PowerShell 窗口设置 `$env:NAPCAT_WINDOWS_DIR`，指向包含原版 `napcat.bat` 的目录。如果 WebUI 使用了其他地址，可以设置 `$env:NAPCAT_WEBUI_URL`。
+
+### Linux / WSL
+
+在原生 Linux 上直接使用 Bash。通过 Windows 使用 WSL 时，先在 PowerShell 进入发行版：
+
+```powershell
+wsl -d Ubuntu-24.04
+```
+
+如果还没安装，在 Linux 的 Bash 中运行下面的命令。首次安装系统依赖时，脚本可能会要求输入当前 Linux 用户的 `sudo` 密码。
+
+```bash
+cd /mnt/d/project/nonebot2/awesome-bot  # 原生 Linux 上改成项目的实际目录
+install_dir=$(mktemp -d)
+sed 's/\r$//' napcat.sh > "$install_dir/napcat.sh"
+cd "$install_dir"
+```
+
+将 `NapCat.Shell.zip` 和 `QQ.deb` 放进这个临时目录。旧 NapCat 官方发布页和脚本内的 QQ 下载链接可能无法下载。可从 [NapCat 第三方归档](https://github.com/XingYunStar/NapCatQQ/releases/tag/v4.18.42) 获取 Shell 包，从 [山东大学镜像目录](https://mirrors.sdu.edu.cn/spark-store-repository/store/chat/linuxqq/) 获取与机器架构匹配的 Linux QQ `3.2.34-53644` 安装包，并把 QQ 包命名为 `QQ.deb`。两个文件准备好后执行：
+
+```bash
+bash napcat.sh --docker n --cli n
+```
+
+安装完成后，在 Linux / WSL 的 Bash 中启动：
+
+```bash
+xvfb-run -a "$HOME/Napcat/opt/QQ/qq" --no-sandbox
+```
+
+看到启动日志中的 WebUI 地址后，在浏览器打开。使用默认端口时，访问 [http://127.0.0.1:6099/webui/](http://127.0.0.1:6099/webui/)。
+
+### 接入 NoneBot
+
+在 NapCat WebUI 中添加 OneBot V11 反向 WebSocket。按本项目的本机配置填写 `ws://127.0.0.1:8080/onebot/v11/ws`，并确保两端的通信 Token 一致。如果 NapCat 和 NoneBot 分别运行在 Windows 和 WSL 中，使用 NapCat 所在环境能够访问到的 NoneBot 地址。详见 [NapCat 接入文档](NAPCAT-SETUP.md)。
+
+## QQ 中使用 Muse-Autoskill
+
+在 `D:\project\agent-projects\muse_autoskill` 中运行 `uv run python server.py`，然后在 `awesome-bot` 目录启动或重启 `nb run`。两边的 `.env` 使用同一个 `MUSE_API_TOKEN`，在机器人侧用 `MUSE_ALLOWED_USERS` 配置可使用命令的 QQ 账号。
+
+向机器人发送 `/muse 你的任务` 提交任务，发送 `/muse status 任务ID` 查询进度，发送 `/muse resume` 恢复中断的轮次。执行代码、验证技能或迭代技能时，Muse 需要可用的 Docker 沙盒。技能、经验和任务状态由 Muse 保存。
+
 ## Documentation
 
 See [Docs](https://nonebot.dev/)

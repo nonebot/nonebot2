@@ -142,6 +142,7 @@ dmypy.json
 # Local connection secrets and pre-repair configuration backups
 .env
 .env.*
+!.env.example
 *.before-napcat
 
 # Local memory vectors (rebuild from MySQL; never commit chat data)
