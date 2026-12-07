@@ -58,7 +58,7 @@ xvfb-run -a "$HOME/Napcat/opt/QQ/qq" --no-sandbox
 
 在 NapCat WebUI 中添加 OneBot V11 反向 WebSocket。按本项目的本机配置填写 `ws://127.0.0.1:8080/onebot/v11/ws`，并确保两端的通信 Token 一致。如果 NapCat 和 NoneBot 分别运行在 Windows 和 WSL 中，使用 NapCat 所在环境能够访问到的 NoneBot 地址。详见 [NapCat 接入文档](NAPCAT-SETUP.md)。
 
-群里通过 QQ 的 @ 功能选中小黎，再输入要说的话，即可触发聊天回复。私聊直接发消息即可。群消息仍会记录下来，供她回答群聊问题时参考。
+群消息里在任何位置 @ 小黎，她都会回应。发送前如果这条 @ 仍是群里最新收到的消息，她会直接回复。如果群里已经收到更新的消息，她会引用原消息。只 @ 她也会回应。小黎可以按 QQ 号或群名片在当前群中确认并 @ 成员，例如告诉她「@小黎，帮我 @张三 说会议改到三点」。私聊直接发消息即可。群消息仍会记录下来，供她回答群聊问题时参考。
 
 ## QQ 中使用 Muse-Autoskill
 
