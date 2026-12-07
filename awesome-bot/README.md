@@ -70,6 +70,12 @@ xvfb-run -a "$HOME/Napcat/opt/QQ/qq" --no-sandbox
 
 可将语音配置从 `.env.example` 复制到 `.env`，修改后重启 `nb run`。语音转写用于当前回复，聊天记录保留 QQ 原始语音消息段。
 
+## QQ 图片 OCR
+
+在私聊直接发图片，或在群里 @ 小黎并附图。如果图片已经发到群里，可以引用它再 @ 小黎提问。Windows NapCat 的 `get_image` 和 `ocr_image` 会读取图中文字，供小黎当轮解释截图或回答问题。每轮最多识别三张图。
+
+`.env` 中的 `IMAGE_OCR_ENABLED` 默认开启，`IMAGE_OCR_TIMEOUT_SECONDS` 默认 4 秒。使用 Windows NapCat 即可尝试，无需填写额外密钥。拍摄场景、物体或颜色等画面信息需要视觉模型。聊天记录保留原始图片消息段。
+
 ## QQ 中使用 Muse-Autoskill
 
 在 `D:\project\agent-projects\muse_autoskill` 中运行 `uv run python server.py`，然后在 `awesome-bot` 目录启动或重启 `nb run`。两边的 `.env` 使用同一个 `MUSE_API_TOKEN`，在机器人侧用 `MUSE_ALLOWED_USERS` 配置可使用命令的 QQ 账号。
