@@ -12,7 +12,7 @@ from openai.types.chat import ChatCompletionMessageParam
 
 from .config import Config
 from .memory import format_user_message, load_history
-from .prompts import SYSTEM_PROMPT
+from .prompts import build_system_prompt
 from .tools import TOOLS, search_chat_messages
 
 config = get_plugin_config(Config)
@@ -98,7 +98,7 @@ async def handle_chat(bot: Bot, event: MessageEvent):
                 for item in batch
             )
             messages: list[ChatCompletionMessageParam] = [
-                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "system", "content": build_system_prompt(latest.time)},
                 *history,
                 {"role": "user", "content": user_text},
             ]
