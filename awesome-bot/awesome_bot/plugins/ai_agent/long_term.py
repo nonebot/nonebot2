@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+from dataclasses import dataclass, field
 from typing import Literal
 from weakref import WeakValueDictionary
 
@@ -32,6 +33,7 @@ from ..db_storage.schemas import ConversationScope
 
 config = get_plugin_config(Config)
 _BATCH_SIZE = 30
+_IDLE_SECONDS = 10 * 60
 _MAX_PENDING_PEERS = 128
 _MAX_AUTO_TASKS = 128
 _SECRET = re.compile(
@@ -70,7 +72,13 @@ class Extraction(BaseModel):
     memories: list[MemoryDraft]
 
 
-_pending: dict[tuple[int, int], set[int]] = {}
+@dataclass
+class _PendingBatch:
+    ids: set[int] = field(default_factory=set)
+    timer: asyncio.TimerHandle | None = None
+
+
+_pending: dict[tuple[int, int], _PendingBatch] = {}
 
 
 def _start(coro) -> None:
@@ -79,13 +87,30 @@ def _start(coro) -> None:
     task.add_done_callback(_tasks.discard)
 
 
+def _discard_pending(key: tuple[int, int]) -> None:
+    batch = _pending.pop(key, None)
+    if batch is not None and batch.timer is not None:
+        batch.timer.cancel()
+
+
+def _submit_pending(key: tuple[int, int], batch: _PendingBatch) -> None:
+    if _pending.get(key) is not batch:
+        return
+    _discard_pending(key)
+    if len(_tasks) >= _MAX_AUTO_TASKS:
+        logger.warning("后台长期记忆任务已满，跳过一个批次")
+        return
+    _start(_process(key, batch.ids))
+
+
 @get_driver().on_shutdown
 async def close_memory_tasks() -> None:
+    for key in tuple(_pending):
+        _discard_pending(key)
     tasks = tuple(_tasks)
     for task in tasks:
         task.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
-    _pending.clear()
 
 
 async def private_scope(self_id: int, user_id: int) -> ConversationScope:
@@ -185,20 +210,30 @@ def queue_private_messages(events: list[PrivateMessageEvent]) -> None:
         event.message_id for event in events
         if (text := event.get_plaintext().strip()) and not text.startswith("/") and not _SECRET.search(text)
     ]
-    if not eligible:
-        return
     key = (events[0].self_id, events[0].user_id)
-    batch = _pending.pop(key, set())
+    loop = asyncio.get_running_loop()
+    batch = _pending.get(key)
+    if batch is not None and batch.timer is not None and batch.timer.when() <= loop.time():
+        # 即使计时回调尚未运行，也要先结束上一段聊天。
+        _submit_pending(key, batch)
+        batch = None
+
     for message_id in eligible:
-        if len(batch) < _BATCH_SIZE:
-            batch.add(message_id)
-        if len(batch) == _BATCH_SIZE and len(_tasks) < _MAX_AUTO_TASKS:
-            _start(_process(key, batch))
-            batch = set()
-    if batch:
-        if len(_pending) >= _MAX_PENDING_PEERS:
-            _pending.pop(next(iter(_pending)))
-        _pending[key] = batch
+        if batch is None:
+            if len(_pending) >= _MAX_PENDING_PEERS:
+                oldest = next(iter(_pending))
+                _submit_pending(oldest, _pending[oldest])
+            batch = _PendingBatch()
+            _pending[key] = batch
+        batch.ids.add(message_id)
+        if len(batch.ids) == _BATCH_SIZE:
+            _submit_pending(key, batch)
+            batch = None
+
+    if batch is not None:
+        if batch.timer is not None:
+            batch.timer.cancel()
+        batch.timer = loop.call_later(_IDLE_SECONDS, _submit_pending, key, batch)
 
 
 Action = Literal["remember", "list", "correct", "forget"]
@@ -254,7 +289,7 @@ async def _manage(
         if action == "forget":
             if not await db.forget_memory(scope, user_id, replace_id):
                 return "没找到这条有效记忆。"
-            _pending.pop((event.self_id, event.user_id), None)
+            _discard_pending((event.self_id, event.user_id))
             _start(_sync_index(scope, removed=(replace_id,)))
             return "这条长期记忆已忘记。"
         argument = parts[1]
