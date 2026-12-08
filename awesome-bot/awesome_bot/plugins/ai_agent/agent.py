@@ -34,6 +34,7 @@ from .group_reply import (
     MENTION_TOOL,
     MENTION_TOOL_NAME,
     GroupTopic,
+    group_call_only,
     group_message_text,
     mentions_bot,
     parse_topic_reply,
@@ -102,6 +103,8 @@ _QUIET_WINDOW = 0.8
 _NO_REPLY = "<NO_REPLY>"
 _VOICE_REPLY_PREFIX = "<VOICE_REPLY>"
 _TEXT_BURST_PREFIX = "<QQ_SPLIT>"
+_ASK_CALLER_PREFIX = "<ASK_CALLER>"
+_CALLER_QUESTION = "在呢，咋啦"
 _MAX_SHORT_REPLY_CHARACTERS = 180
 _MIN_COMMA_PART_LENGTH = 4
 _COMMA_MERGE_PARTS = 2
@@ -139,7 +142,10 @@ def _should_answer(event: MessageEvent) -> bool:
 
 
 def _is_directed_group_message(event: GroupMessageEvent) -> bool:
-    if mentions_bot(event) or is_voice_command(event.get_plaintext()):
+    if (
+        mentions_bot(event) or group_call_only(event)
+        or is_voice_command(event.get_plaintext())
+    ):
         return True
     return event.reply is not None and event.reply.sender.user_id == event.self_id
 
@@ -486,6 +492,9 @@ async def _reply_to_messages(
         prompt += (
             f"\n\n本条群消息的发送者是{target}。"
             "这条消息是在和你交流，请回复这条消息。"
+            "对方只是喊你或确认你在不在，而且上下文里没有具体要问的事时，"
+            f"输出 {_ASK_CALLER_PREFIX} 加一句简短的追问，程序会 @ 喊你的人。"
+            "有明确问题时直接回答。"
         )
         prompt += (
             f"需要实际 @ 当前群的其他成员时，用 {MENTION_TOOL_NAME} 选择。"
@@ -723,9 +732,14 @@ async def _run_group_topic(
             if topic.interrupted or _group_requests.get(key):
                 return
             if len(topic.events) >= _TOPIC_RECHECK_MESSAGES:
-                # 只复查一次，持续刷屏时仍能回应最新一批里的消息。
+                recent = topic.recent_messages()
+                if selected and all(
+                    item.message_id != selected[0].message_id for item in recent
+                ):
+                    # 刷屏时仍可选回原问题，也可以根据后续对话放弃回复。
+                    recent.insert(0, selected[0])
                 selected = await asyncio.wait_for(
-                    _choose_group_topic_reply(topic.recent_messages()),
+                    _choose_group_topic_reply(recent),
                     timeout=_remaining(deadline),
                 )
             if selected is None or topic.interrupted or _group_requests.get(key):
@@ -800,6 +814,21 @@ def _choose_reply_mode(
     return "text"
 
 
+async def _ask_group_caller(
+    bot: Bot, event: GroupMessageEvent, text: str, deadline: float | None,
+) -> None:
+    options = {}
+    if deadline is not None:
+        remaining = _remaining(deadline)
+        if not remaining:
+            raise asyncio.TimeoutError
+        options["_timeout"] = remaining
+    await bot.send(
+        event, Message(MessageSegment.text(text)),
+        at_sender=event.anonymous is None, **options,
+    )
+
+
 async def _reply_directly(
     bot: Bot, batch: Sequence[MessageEvent], state: T_State, key: str,
     *, deadline: float | None = None,
@@ -818,6 +847,10 @@ async def _reply_directly(
     stage = "排队"
     try:
         async with _reply_slot(lock, deadline):
+            if isinstance(latest, GroupMessageEvent) and group_call_only(latest):
+                stage = "发送"
+                await _ask_group_caller(bot, latest, _CALLER_QUESTION, deadline)
+                return
             stage = "生成"
             draft = await _generate_reply(
                 bot, batch, deadline=deadline, mode=mode,
@@ -826,6 +859,15 @@ async def _reply_directly(
             if draft is None:
                 return
             text, mentions, speak, sticker = draft
+            if isinstance(latest, GroupMessageEvent) and text.startswith(
+                _ASK_CALLER_PREFIX,
+            ):
+                stage = "发送"
+                question = text.removeprefix(_ASK_CALLER_PREFIX).strip()
+                await _ask_group_caller(
+                    bot, latest, question or _CALLER_QUESTION, deadline,
+                )
+                return
             stage = "语音合成"
             messages = await _reply_messages(
                 text, mentions, speak=speak,
@@ -841,12 +883,12 @@ async def _reply_directly(
 
 @urgent_call.handle()
 async def reply_to_urgent_call(bot: Bot, event: MessageEvent, state: T_State) -> None:
-    message = Message(MessageSegment.text("我来了，咋啦"))
     if isinstance(event, GroupMessageEvent):
         key = f"{event.self_id}:group:{event.group_id}"
         with _group_request(key):
-            await _send_reply(bot, event, state, [message], None)
+            await _ask_group_caller(bot, event, "我来了，咋啦", None)
     else:
+        message = Message(MessageSegment.text("我来了，咋啦"))
         await _send_reply(bot, event, state, [message], None)
 
 

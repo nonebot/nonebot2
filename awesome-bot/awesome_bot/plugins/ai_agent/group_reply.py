@@ -19,6 +19,14 @@ _TOPIC_MAX_WAIT_SECONDS = 2.0
 _TOPIC_MAX_MESSAGES = 8
 _TOPIC_REPLY = re.compile(r"<JOIN:([1-9][0-9]?)>[ \t]+([^\r\n]+)")
 
+_CALLED_NAME = re.compile(
+    r"^(?:小黎(?:同学|老师)?[呀啊哇]?[\s，,、：:。！!？?~\uFF5E]*)+"
+)
+_BARE_CALL = re.compile(
+    r"(?:(?:在(?:不在|吗|嘛|么)|来了没|(?:快)?来(?:一下|下)?|过来(?:一下|下)?|"
+    r"回我(?:一下|下)?)[呀啊嘛呗哈]?)?[。！？!?~\uFF5E\s]*"
+)
+
 GROUP_TOPIC_PROMPT = """\
 你在看一段正在进行的群聊。优先判断最新一组消息在聊什么，再决定是否以小黎的身份接话。
 默认旁听。只有当前话题直接涉及你、你的经历和朋友，或者明确碰到你自己的兴趣且你确实有一句具体的话想说，才接话。
@@ -28,6 +36,7 @@ GROUP_TOPIC_PROMPT = """\
 泛泛能回答、单纯附和、只有关键词重合，或成员明显只在和别人说话时，保持安静。
 话题已经转走，或你刚说过类似内容时，也保持安静。
 只用眼前的资料判断。要查资料、无法确认相关、或拿不准是否适合插话时，只输出 <NO_REPLY>。
+要接一条被新消息盖过的问题时，选原问题的编号。
 决定回复时，从这组消息里选一条最适合接的，输出一行 <JOIN:编号> 简短回复。
 例如 <JOIN:2> 我以前也跳过这个，转身那拍最难卡。
 """
@@ -123,6 +132,22 @@ def mentions_bot(event: GroupMessageEvent) -> bool:
         segment.type == "at" and str(segment.data.get("qq")) == str(event.self_id)
         for segment in event.original_message
     )
+
+
+def group_call_only(event: GroupMessageEvent) -> bool:
+    if event.reply:
+        return False
+    text = event.get_plaintext().strip()
+    remaining = _CALLED_NAME.sub("", text)
+    if not _BARE_CALL.fullmatch(remaining):
+        return False
+    if any(
+        segment.type != "text"
+        and (segment.type != "at" or str(segment.data.get("qq")) != str(event.self_id))
+        for segment in event.original_message
+    ):
+        return False
+    return remaining != text or mentions_bot(event)
 
 
 MENTION_TOOL_NAME = "mention_group_member"

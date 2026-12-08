@@ -44,6 +44,7 @@ with (
 ):
     agent = importlib.import_module(f"{PACKAGE}.agent")
     meme_reply = importlib.import_module(f"{PACKAGE}.meme_reply")
+    group_reply = importlib.import_module(f"{PACKAGE}.group_reply")
 
 BURST = "<QQ_SPLIT>\n你这也太拼了\n先吃点东西吧"
 
@@ -131,6 +132,42 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         self.assertFalse(second.kwargs["reply_message"])
         pause.assert_awaited_once_with(len("先吃点东西吧") / 7.5)
 
+    async def test_buried_group_call_uses_a_real_mention_of_the_caller(self) -> None:
+        bot = Bot(Mock(), "123")
+        sender = 555
+        for content, mention, draft_text, answer in (
+            ("", True, None, "在呢，咋啦"),
+            ("小黎小黎，来一下~", False, None, "在呢，咋啦"),
+            ("嘿，想喊你一下", True, "<ASK_CALLER> 怎么啦", "怎么啦"),
+        ):
+            with self.subTest(content=content):
+                message = Message(content)
+                original = MessageSegment.at(123) + message if mention else message
+                event = GroupMessageEvent.model_construct(
+                    self_id=123, user_id=sender, group_id=20, message_id=10,
+                    message=message, original_message=original, time=int(time()),
+                )
+                state = {}
+                await group_reply.track_group_activity(event, state)
+                await group_reply.track_group_activity(
+                    event.model_copy(update={"message_id": 11}), {},
+                )
+                send = AsyncMock()
+                draft = AsyncMock(return_value=(draft_text, [], False, None))
+                with (
+                    patch.object(bot, "call_api", send),
+                    patch.object(agent, "_generate_reply", draft),
+                    patch.object(chat_matcher, "finish", AsyncMock()),
+                ):
+                    self.assertTrue(agent._should_answer(event))
+                    await agent.handle_chat(bot, event, state)
+
+                self.assertEqual(draft.await_count, int(draft_text is not None))
+                send.assert_awaited_once()
+                result = send.await_args.kwargs["message"]
+                self.assertEqual(result[0], MessageSegment.at(sender))
+                self.assertEqual(result.extract_plain_text().strip(), answer)
+
     async def test_same_short_reply_can_be_sent_as_one_message(self) -> None:
         event = PrivateMessageEvent.model_construct(
             message_id=10, message=Message(), original_message=Message(),
@@ -177,6 +214,37 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         self.assertEqual([call.kwargs["group_id"] for call in calls], [20, 20])
         pause.assert_awaited_once()
         self.assertAlmostEqual(pause.await_args.args[0], 0.2)
+
+    async def test_buried_question_is_kept_for_recheck_and_quoted(self) -> None:
+        original = Message("怎么把这条日志打开？")
+        question = GroupMessageEvent.model_construct(
+            self_id=123, user_id=555, group_id=20, message_id=10, time=int(time()),
+            message=original, original_message=original,
+        )
+        later = [question.model_copy(update={"message_id": i}) for i in range(11, 18)]
+        state = {}
+        await group_reply.track_group_activity(question, state)
+        for event in later:
+            await group_reply.track_group_activity(event, {})
+        topic = Mock(
+            collect=AsyncMock(return_value=[question]), events=later, interrupted=False,
+            recent_messages=Mock(return_value=later.copy()), followups_only=False,
+        )
+        bot = Bot(Mock(), "123")
+        send = AsyncMock()
+        draft = AsyncMock(return_value=(question, "用文本编辑器就能看"))
+        with (
+            patch.object(bot, "call_api", send),
+            patch.object(agent, "_choose_group_topic_reply", draft),
+            patch.object(agent, "_group_topic_cooldowns", set()),
+        ):
+            await agent._run_group_topic(bot, state, "123:group:20", topic, 8)
+
+        self.assertEqual(draft.await_args.args[0], [question, *later])
+        send.assert_awaited_once()
+        message = send.await_args.kwargs["message"]
+        self.assertEqual(message[0], MessageSegment.reply(question.message_id))
+        self.assertEqual(message.extract_plain_text(), "用文本编辑器就能看")
 
     def test_short_reply_parts_respect_one_line_and_numbered_steps(self) -> None:
         for text in (
@@ -309,7 +377,7 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
                 )
                 self.assertEqual(
                     bot.send.await_args.kwargs,
-                    {"reply_message": True} if event is group else {},
+                    {"at_sender": True} if event is group else {},
                 )
         draft.assert_not_awaited()
 
