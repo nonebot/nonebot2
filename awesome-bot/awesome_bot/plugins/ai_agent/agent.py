@@ -69,6 +69,7 @@ from .voice import (
     VOICE_COMMAND,
     VoiceNotUnderstoodError,
     is_voice_command,
+    is_voice_invitation,
     synthesize_voice,
     transcribe_voice,
     voice_segment,
@@ -434,7 +435,10 @@ async def _reply_to_messages(
         )
     if auto_voice:
         prompt += (
-            "\n默认用文字回复。需要传达语气时，可以偶尔用语音，比如简短安慰或讲个小故事。"
+            "\n你可以用语音。对方邀请你发语音时，按熟悉程度和当前场合决定这次愿不愿意发。"
+            "可以答应，也可以说「我这会儿先打字哈」。"
+            "对方单纯问会不会发语音时，可以回一句「会呀」。"
+            "没有邀请时，只在适合传达语气的闲聊里偶尔用语音。"
             f"选择语音时，回复首行写 {_VOICE_REPLY_PREFIX}，下一行写要直接朗读的话。"
             "语音里只说台词，跳过表情工具。普通问答和方便回看的内容用文字。"
         )
@@ -545,7 +549,7 @@ async def _reply_messages(
         if speech := await synthesize_voice(text, timeout=timeout):
             messages.append(reply_segments(speech, mentions))
         elif voice_requested:
-            fallback = "语音暂时发不出去，我先用文字回你\n"
+            fallback = "我这会儿先打字哈\n"
             text = fallback + text
             parts[0] = fallback + parts[0]
     if len(parts) > 1 and random() < _SINGLE_MESSAGE_CHANCE:
@@ -715,11 +719,15 @@ async def _handle_group_topic(
         del _group_topics[key]
 
 
-def _choose_reply_mode(*, voice_input: bool, voice_requested: bool) -> _ReplyMode:
+def _choose_reply_mode(
+    *, voice_input: bool, voice_requested: bool, voice_invited: bool,
+) -> _ReplyMode:
     mode = voice_config.voice_reply_mode
     if voice_requested or mode == "always" or (voice_input and mode == "voice_input"):
         return "voice"
-    if mode == "auto" and random() < voice_config.voice_auto_reply_chance:
+    if mode == "auto" and (
+        voice_invited or random() < voice_config.voice_auto_reply_chance
+    ):
         return "auto_voice"
     if random() < config.chat_sticker_chance:
         return "sticker"
@@ -733,7 +741,10 @@ async def _reply_directly(
     latest = batch[-1]
     voice_input = any(voice_segment(item) is not None for item in batch)
     voice_requested = any(is_voice_command(item.get_plaintext()) for item in batch)
-    mode = _choose_reply_mode(voice_input=voice_input, voice_requested=voice_requested)
+    mode = _choose_reply_mode(
+        voice_input=voice_input, voice_requested=voice_requested,
+        voice_invited=is_voice_invitation(latest.get_plaintext()),
+    )
     lock = _conversation_locks.setdefault(key, asyncio.Lock())
 
     stage = "排队"

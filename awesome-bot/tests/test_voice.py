@@ -26,6 +26,20 @@ with patch("nonebot.get_plugin_config", side_effect=lambda model: model()):
 
 
 class VoiceTests(IsolatedAsyncioTestCase):
+    def test_voice_invitation_is_addressed_to_xiaoli(self) -> None:
+        for text in (
+            "你能不能发语音", "小黎，能发条语音吗", "可以用语音回我吗",
+            "给我发段语音听听", "我想听你的声音",
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(voice.is_voice_invitation(text))
+        for text in (
+            "我能给你发语音吗", "别发语音", "你发语音挺方便的",
+            "能用语音识别吗", "可以发语音通话邀请吗",
+        ):
+            with self.subTest(text=text):
+                self.assertFalse(voice.is_voice_invitation(text))
+
     async def test_napcat_transcribes_by_message_id(self) -> None:
         bot = SimpleNamespace(call_api=AsyncMock(return_value={"text": " 你好小黎 "}))
         event = PrivateMessageEvent.model_construct(message_id=17)

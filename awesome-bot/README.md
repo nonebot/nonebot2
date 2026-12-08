@@ -91,6 +91,7 @@ xvfb-run -a "$HOME/Napcat/opt/QQ/qq" --no-sandbox
 - **听语音**。NapCat 取得录音后，由 MiniMax 进行转写。
 - **发语音**。MiniMax 合成 MP3，再由 NapCat 发出 QQ 语音条。`MINIMAX_TTS_VOICE` 默认使用「温暖少女」。[MiniMax 系统音色列表](https://platform.minimax.cn/docs/faq/system-voice-id)
 - **选择怎样回复**。`VOICE_REPLY_MODE=auto` 时，私聊和需要回复的群消息按 `VOICE_AUTO_REPLY_CHANCE` 抽取语音机会，默认 4%，再根据语境决定是否适合朗读。`voice_input` 只在收到语音时自动尝试，`always` 尽量都用语音，`command` 只通过 `/语音` 触发。所有模式都支持 `/语音 你今天怎么样`。合成不可用或群聊剩余时间不足时，小黎会使用文字回复。
+- **自然邀请**。在 `auto` 模式下，直接问「能不能发段语音」时，小黎会根据熟悉程度和场合决定用语音还是文字，邀请语音时跳过平时的随机抽选。
 
 可将语音配置从 `.env.example` 复制到 `.env`，修改后重启 `nb run`。语音转写用于当前回复，聊天记录保留 QQ 原始语音消息段。
 

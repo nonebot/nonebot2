@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import re
 from base64 import b64decode
 from typing import Literal
 from uuid import uuid4
@@ -16,6 +17,19 @@ from pydantic import Field, SecretStr
 from .minimax import MiniMaxConfig
 
 VOICE_COMMAND = "/语音"
+_VOICE_INVITATION = re.compile(
+    r"^(?:小黎[，、,：:\s]*)?(?:你\s*)?(?:(?:现在|今天|这会儿|这次)\s*)?"
+    r"(?:"
+    r"(?:(?P<request>请|能不能|可不可以|能否|可以|能|会不会|会|愿意)\s*(?:你\s*)?)?"
+    r"(?:(?:给我)?发(?:给我)?(?:一?[条段个]|点)?语音(?![识转通电包功])"
+    r"|(?:给我)?(?:用)?语音[回说聊])"
+    r"|(?P<listen>(?:我)?想听你(?:的声音|说句话|发(?:一?[条段个])?语音|用语音))"
+    r")"
+)
+_VOICE_INVITATION_SUFFIXES = (
+    "吗", "嘛", "么", "吧", "呀", "呗", "好吗", "行吗", "可以吗", "听听", "给我",
+    "我", "一下", "两句", "说说", "念", "消息", "，", ",", "。", "！", "!", "？", "?",
+)
 _MAX_AUDIO_BYTES = 4 * 1024 * 1024
 _MAX_BASE64_LENGTH = 4 * ((_MAX_AUDIO_BYTES + 2) // 3)
 _MAX_SPEECH_CHARACTERS = 4096
@@ -52,6 +66,17 @@ def voice_segment(event: MessageEvent) -> MessageSegment | None:
 
 def is_voice_command(text: str) -> bool:
     return text.split(maxsplit=1)[:1] == [VOICE_COMMAND]
+
+
+def is_voice_invitation(text: str) -> bool:
+    text = text.lstrip()
+    match = _VOICE_INVITATION.match(text)
+    if match is None:
+        return False
+    tail = text[match.end():].lstrip()
+    return bool(match["request"] or match["listen"]) or (
+        not tail or tail.startswith(_VOICE_INVITATION_SUFFIXES)
+    )
 
 
 async def _read_record(bot: Bot, segment: MessageSegment) -> bytes | None:

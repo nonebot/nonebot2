@@ -269,3 +269,41 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         draw.assert_not_called()
         bot.send.assert_awaited_once()
         self.assertEqual(list(bot.send.await_args.args[1]), [record])
+
+    async def test_voice_invitation_leaves_the_choice_to_xiaoli(self) -> None:
+        message = Message("你能不能发语音")
+        event = PrivateMessageEvent.model_construct(
+            self_id=123, user_id=555, message_id=10, time=int(time()),
+            message=message, original_message=message, sub_type="friend",
+        )
+        bot = Mock(send=AsyncMock())
+        record = MessageSegment.record("speech-id")
+        answer = AsyncMock(side_effect=[
+            ("<VOICE_REPLY>\n在呢，听得见嘛", [], None), ("我这会儿先打字哈", [], None),
+        ])
+        personality = Mock(hints=Mock(return_value=()))
+        synthesize = AsyncMock(return_value=record)
+        with (
+            patch.object(agent, "client", Mock()),
+            patch.object(agent.voice_config, "voice_reply_mode", "auto"),
+            patch.object(agent, "random") as draw,
+            patch.object(agent, "_answer", answer),
+            patch.object(agent, "load_history", AsyncMock(return_value=[])),
+            patch.object(
+                agent, "load_personality", AsyncMock(return_value=personality),
+            ),
+            patch.object(agent, "is_admin_private", return_value=False),
+            patch.object(
+                agent, "_format_context_message", side_effect=lambda _, text: text,
+            ),
+            patch.object(agent, "synthesize_voice", synthesize),
+        ):
+            await agent._reply_directly(bot, [event], {}, "private:555")
+            await agent._reply_directly(bot, [event], {}, "private:555")
+
+        draw.assert_not_called()
+        self.assertIn("熟悉程度", answer.await_args.args[1][0]["content"])
+        synthesize.assert_awaited_once_with("在呢，听得见嘛", timeout=None)
+        first, second = bot.send.await_args_list
+        self.assertEqual(list(first.args[1]), [record])
+        self.assertEqual(second.args[1].extract_plain_text(), "我这会儿先打字哈")
