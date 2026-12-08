@@ -32,6 +32,17 @@ def is_sticker(kind: str, data: dict) -> bool:
     )
 
 
+def is_sticker_reaction(segments: Sequence[MessageSegment]) -> bool:
+    content = [
+        segment for segment in segments
+        if segment.type != "text" or segment.data.get("text", "").strip()
+    ]
+    return bool(content) and all(
+        segment.type == "face" or is_sticker(segment.type, segment.data)
+        for segment in content
+    )
+
+
 def _summary(data: dict) -> str:
     summary = " ".join(str(data.get("summary") or "").split()).strip("[]【】")[:40]
     return "" if summary in _GENERIC_LABELS else summary

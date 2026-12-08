@@ -3,11 +3,13 @@
 import importlib
 import sys
 from pathlib import Path
+from time import time
 from types import ModuleType
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
 
 from nonebot.adapters.onebot.v11 import (
+    Bot,
     GroupMessageEvent,
     Message,
     MessageSegment,
@@ -48,11 +50,14 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
             group_id=20, message_id=10, message=Message(), original_message=Message(),
         )
         bot = Mock(send=AsyncMock())
-        draft = AsyncMock(return_value=(BURST, [555], False, None))
+        text = "你这也太拼了\n先吃点东西吧"
+        draft = AsyncMock(return_value=(text, [555], False, None))
+        pause = AsyncMock()
         with (
             patch.object(agent, "_generate_reply", draft),
             patch.object(agent, "should_quote_group_reply", return_value=True),
             patch.object(agent, "random", return_value=0.75),
+            patch.object(agent.asyncio, "sleep", pause),
         ):
             await agent._reply_directly(bot, [event], {}, "group:20")
 
@@ -62,13 +67,15 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         self.assertTrue(first.kwargs["reply_message"])
         self.assertEqual(list(second.args[1]), [MessageSegment.text("先吃点东西吧")])
         self.assertFalse(second.kwargs["reply_message"])
+        pause.assert_awaited_once_with(len("先吃点东西吧") / 7.5)
 
     async def test_same_short_reply_can_be_sent_as_one_message(self) -> None:
         event = PrivateMessageEvent.model_construct(
             message_id=10, message=Message(), original_message=Message(),
         )
         bot = Mock(send=AsyncMock())
-        draft = AsyncMock(return_value=(BURST, [], False, None))
+        text = "你这也太拼了，先吃点东西吧"
+        draft = AsyncMock(return_value=(text, [], False, None))
         with (
             patch.object(agent, "_generate_reply", draft),
             patch.object(agent, "random", return_value=0.25),
@@ -76,10 +83,91 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
             await agent._reply_directly(bot, [event], {}, "private:10")
 
         bot.send.assert_awaited_once()
-        self.assertEqual(
-            bot.send.await_args.args[1].extract_plain_text(),
-            "你这也太拼了\n先吃点东西吧",
+        self.assertEqual(bot.send.await_args.args[1].extract_plain_text(), text)
+
+    async def test_group_topic_reply_sends_independent_onebot_messages(self) -> None:
+        event = GroupMessageEvent.model_construct(
+            self_id=123, user_id=555, group_id=20, message_id=10, time=int(time()),
         )
+        bot = Bot(Mock(), "123")
+        send = AsyncMock()
+        pause = AsyncMock()
+        draft = AsyncMock(return_value=(event, "这题我也遇到过。更新之后就好了"))
+        topic = Mock(
+            collect=AsyncMock(return_value=[event]), events=[], interrupted=False,
+        )
+        with (
+            patch.object(bot, "call_api", send),
+            patch.object(agent, "_choose_group_topic_reply", draft),
+            patch.object(agent, "_group_topic_cooldowns", set()),
+            patch.object(agent, "random", return_value=0.75),
+            patch.object(agent, "_remaining", return_value=1.2),
+            patch.object(agent.asyncio, "sleep", pause),
+        ):
+            await agent._run_group_topic(bot, {}, "123:group:20", topic, 8)
+
+        calls = send.await_args_list
+        self.assertEqual([call.args for call in calls], [("send_msg",), ("send_msg",)])
+        self.assertEqual(
+            [call.kwargs["message"].extract_plain_text() for call in calls],
+            ["这题我也遇到过。", "更新之后就好了"],
+        )
+        self.assertEqual([call.kwargs["group_id"] for call in calls], [20, 20])
+        pause.assert_awaited_once()
+        self.assertAlmostEqual(pause.await_args.args[0], 0.2)
+
+    def test_short_reply_parts_respect_one_line_and_numbered_steps(self) -> None:
+        for text in (
+            "在呢，咋啦", "1. 打开设置\n2. 点退出", "读到「好久不见，你好吗」",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(agent._text_reply_parts(text), (text, [text]))
+        text = "你这也太拼了，先吃点东西吧"
+        self.assertEqual(
+            agent._text_reply_parts(text), (text, ["你这也太拼了", "先吃点东西吧"]),
+        )
+
+    async def test_only_sticker_reactions_can_go_unanswered(self) -> None:
+        sticker = Message(MessageSegment("mface", {"summary": "笑哭"}))
+        question = Message("你喜欢哪个？") + sticker
+        bot = Mock(send=AsyncMock())
+        answer = AsyncMock(
+            side_effect=[("<NO_REPLY>", [], None), ("第一个呀", [], None)],
+        )
+        personality = Mock(hints=Mock(return_value=()))
+        with (
+            patch.object(agent, "client", Mock()),
+            patch.object(agent, "_answer", answer),
+            patch.object(agent, "load_history", AsyncMock(return_value=[])),
+            patch.object(
+                agent, "load_personality", AsyncMock(return_value=personality),
+            ),
+            patch.object(agent, "is_admin_private", return_value=False),
+            patch.object(
+                agent, "_format_context_message", side_effect=lambda _, text: text,
+            ),
+            patch.object(agent, "random", return_value=0.75),
+        ):
+            for message in (sticker, question):
+                event = PrivateMessageEvent.model_construct(
+                    self_id=123, user_id=555, message_id=10, time=int(time()),
+                    message=message, original_message=message, sub_type="friend",
+                )
+                await agent._reply_directly(bot, [event], {}, "private:555")
+
+        reaction, question = (call.args[1] for call in answer.await_args_list)
+        self.assertIn("<NO_REPLY>", reaction[0]["content"])
+        self.assertIn("[表情包：笑哭]", reaction[-1]["content"])
+        self.assertNotIn("<NO_REPLY>", question[0]["content"])
+        self.assertIn("你喜欢哪个？", question[-1]["content"])
+        bot.send.assert_awaited_once()
+        self.assertEqual(bot.send.await_args.args[1].extract_plain_text(), "第一个呀")
+
+    def test_reaction_requires_stickers_without_mentions(self) -> None:
+        self.assertTrue(agent.is_sticker_reaction(Message(MessageSegment.face(182))))
+        self.assertFalse(agent.is_sticker_reaction(Message(MessageSegment.image("a.jpg"))))
+        directed = MessageSegment.at(123) + MessageSegment.face(182)
+        self.assertFalse(agent.is_sticker_reaction(directed))
 
     async def test_private_reply_preserves_multiline_code_and_links(self) -> None:
         event = PrivateMessageEvent.model_construct(
@@ -109,6 +197,7 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
             patch.object(agent, "_generate_reply", draft),
             patch.object(agent, "synthesize_voice", synthesize),
             patch.object(agent, "random", return_value=0.75),
+            patch.object(agent.asyncio, "sleep", AsyncMock()),
         ):
             bot = Mock(send=AsyncMock())
             await agent._reply_directly(bot, [event], {}, "private:10")
