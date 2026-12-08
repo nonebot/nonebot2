@@ -29,7 +29,6 @@ from .group_reply import (
     MENTION_TOOL,
     MENTION_TOOL_NAME,
     GroupTopic,
-    group_activity_revision,
     group_message_text,
     parse_topic_reply,
     reply_segments,
@@ -42,11 +41,13 @@ from .memory import format_user_message, load_history
 from .minimax import reasoning_options
 from .persona_memory import (
     PERSONA_TOOL_NAMES,
-    PERSONA_TOOLS,
+    available_persona_tools,
     can_share_personal_details,
+    is_admin_private,
     use_persona_memory,
 )
 from .persona_memory import config as persona_config
+from .personality import learn_from_admin, load_personality
 from .prompts import build_system_prompt
 from .sticker_vision import describe_sticker
 from .stickers import (
@@ -85,12 +86,16 @@ _QUIET_WINDOW = 0.8
 _GROUP_SILENCE = "<NO_REPLY>"
 _VOICE_REPLY_PREFIX = "<VOICE_REPLY>"
 _OPTIONAL_GROUP_REPLY_SECONDS = 8.0
-_TOPIC_MAX_NEWER_MESSAGES = 6
+_TOPIC_RECHECK_MESSAGES = 6
 _CHAT_UNAVAILABLE = "聊天暂时出了点问题，等会儿再试试。"
 
 
 def _should_answer(event: MessageEvent) -> bool:
-    return isinstance(event, (PrivateMessageEvent, GroupMessageEvent))
+    if isinstance(event, PrivateMessageEvent):
+        return True
+    return isinstance(event, GroupMessageEvent) and (
+        config.group_proactive_reply_enabled or _is_directed_group_message(event)
+    )
 
 
 def _mentions_bot(event: GroupMessageEvent) -> bool:
@@ -104,11 +109,7 @@ def _mentions_bot(event: GroupMessageEvent) -> bool:
 def _is_directed_group_message(event: GroupMessageEvent) -> bool:
     if _mentions_bot(event) or is_voice_command(event.get_plaintext()):
         return True
-    return bool(
-        event.reply
-        and event.reply.sender.user_id == event.self_id
-        and (voice_segment(event) is not None or attached_images(event))
-    )
+    return event.reply is not None and event.reply.sender.user_id == event.self_id
 
 
 def _remaining(deadline: float) -> float:
@@ -210,12 +211,8 @@ async def _answer(
 ) -> tuple[str | None, list[int], MessageSegment | None]:
     if client is None:
         return None, [], None
-    persona_enabled = (
-        bool(persona_config.muse_api_token) and can_share_personal_details(event)
-    )
     tools = list(TOOLS)
-    if persona_enabled:
-        tools.extend(PERSONA_TOOLS)
+    tools.extend(available_persona_tools(event))
     if isinstance(event, GroupMessageEvent):
         tools.append(MENTION_TOOL)
     catalog = sticker_catalog() if allow_sticker else {}
@@ -342,9 +339,11 @@ async def _reply_to_messages(
     if not lines:
         raise VoiceNotUnderstoodError
 
+    personality = await load_personality(event.self_id)
     prompt = build_system_prompt(
         event.time, trusted_private=can_share_personal_details(event),
         life_memory=bool(persona_config.muse_api_token),
+        life_writes=is_admin_private(event), style_hints=personality.hints(),
     )
     if any(attached_images(item) for item in batch):
         prompt += (
@@ -506,7 +505,9 @@ async def _choose_group_topic_reply(
         if event.reply and event.reply.sender.user_id == event.self_id:
             content = f"[正在引用小黎的消息] {content}"
         lines.append(f"{index}. {_format_context_message(event, content)}")
-    prompt = f"{build_system_prompt(latest.time)}\n\n{GROUP_TOPIC_PROMPT}"
+    personality = await load_personality(latest.self_id)
+    chat_prompt = build_system_prompt(latest.time, style_hints=personality.hints())
+    prompt = f"{chat_prompt}\n\n{GROUP_TOPIC_PROMPT}"
     response = await model.with_options(max_retries=0).chat.completions.create(
         model=config.chat_model,
         messages=[
@@ -531,13 +532,18 @@ async def _run_group_topic(
     lock = _conversation_locks.setdefault(key, asyncio.Lock())
     try:
         async with _reply_slot(lock, deadline):
-            revision = group_activity_revision(state)
             selected = await asyncio.wait_for(
                 _choose_group_topic_reply(batch), timeout=_remaining(deadline),
             )
-            if selected is None or topic.interrupted or _group_requests.get(key):
+            if topic.interrupted or _group_requests.get(key):
                 return
-            if group_activity_revision(state) - revision >= _TOPIC_MAX_NEWER_MESSAGES:
+            if len(topic.events) >= _TOPIC_RECHECK_MESSAGES:
+                # 只复查一次，持续刷屏时仍能回应最新一批里的消息。
+                selected = await asyncio.wait_for(
+                    _choose_group_topic_reply(topic.recent_messages()),
+                    timeout=_remaining(deadline),
+                )
+            if selected is None or topic.interrupted or _group_requests.get(key):
                 return
             event, text = selected
             deadline = min(deadline, _group_deadline(event, budget))
@@ -629,6 +635,7 @@ async def handle_chat(bot: Bot, event: MessageEvent, state: T_State) -> None:
         batch = await _collect_messages(key, event)
         if batch is not None:
             queue_private_messages(batch)
+            await learn_from_admin(batch)
             await _reply_directly(bot, batch, state, key)
             await chat.finish()
         return
@@ -637,7 +644,8 @@ async def handle_chat(bot: Bot, event: MessageEvent, state: T_State) -> None:
 
     key = f"{event.self_id}:group:{event.group_id}"
     if not _is_directed_group_message(event):
-        await _handle_group_topic(bot, event, state, key)
+        if config.group_proactive_reply_enabled:
+            await _handle_group_topic(bot, event, state, key)
         return
     deadline = _group_deadline(event, config.group_reply_timeout_seconds)
     if not _remaining(deadline):

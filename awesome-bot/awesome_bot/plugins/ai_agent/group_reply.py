@@ -46,9 +46,14 @@ class GroupTopic:
     interrupted: bool = False
 
     def add(self, event: GroupMessageEvent) -> None:
+        if self.sending:
+            return
+        self.events.append(event)
         if self.collecting:
-            self.events.append(event)
             self.last_arrival = asyncio.get_running_loop().time()
+
+    def recent_messages(self) -> list[GroupMessageEvent]:
+        return sorted(self.events, key=lambda event: event.time)
 
     async def collect(self) -> list[GroupMessageEvent]:
         loop = asyncio.get_running_loop()
@@ -57,7 +62,9 @@ class GroupTopic:
             delay = min(cutoff, self.last_arrival + _TOPIC_QUIET_SECONDS) - loop.time()
             if delay <= 0:
                 self.collecting = False
-                return sorted(self.events, key=lambda event: event.time)
+                batch = self.recent_messages()
+                self.events.clear()
+                return batch
             await asyncio.sleep(delay)
 
     def interrupt(self) -> None:
@@ -84,7 +91,6 @@ def parse_topic_reply(
 class _GroupActivity:
     time: int
     message_id: int
-    revision: int = 0
 
 
 # 事件状态持有引用，回复等待期间，同群的新事件仍更新这份记录。
@@ -101,8 +107,6 @@ async def track_group_activity(event: GroupMessageEvent, state: T_State) -> None
         _GroupActivity(event.time, event.message_id),
     )
     if event.time >= activity.time:
-        if event.message_id != activity.message_id:
-            activity.revision += 1
         activity.time = event.time
         activity.message_id = event.message_id
     state[_GROUP_ACTIVITY_STATE_KEY] = activity
@@ -111,11 +115,6 @@ async def track_group_activity(event: GroupMessageEvent, state: T_State) -> None
 def should_quote_group_reply(event: GroupMessageEvent, state: T_State) -> bool:
     activity = state.get(_GROUP_ACTIVITY_STATE_KEY)
     return activity is not None and activity.message_id != event.message_id
-
-
-def group_activity_revision(state: T_State) -> int:
-    activity = state.get(_GROUP_ACTIVITY_STATE_KEY)
-    return activity.revision if activity is not None else 0
 
 
 MENTION_TOOL_NAME = "mention_group_member"

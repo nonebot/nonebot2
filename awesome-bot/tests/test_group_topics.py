@@ -27,27 +27,23 @@ class TopicBatchTests(IsolatedAsyncioTestCase):
 
         batch = await asyncio.wait_for(topic.collect(), timeout=0.1)
         self.assertEqual([event.message_id for event in batch], list(range(4, 12)))
-        topic.add(GroupMessageEvent.model_construct(message_id=12, time=12))
-        self.assertEqual(topic.events[-1].message_id, 11)
+        self.assertEqual(topic.recent_messages(), [])
 
-    async def test_counts_new_messages_without_recounting_the_latest_message(
+    async def test_keeps_a_bounded_new_batch_while_the_quote_is_being_decided(
         self,
     ) -> None:
-        first_state = {}
-        for message_id, stamp, state in (
-            (10, 42, first_state),
-            (11, 43, {}),
-            (11, 43, {}),
-            (12, 41, {}),
-        ):
-            event = GroupMessageEvent.model_construct(
-                self_id=123,
-                group_id=456,
-                message_id=message_id,
-                time=stamp,
-            )
-            await group_reply.track_group_activity(event, state)
-        self.assertEqual(group_reply.group_activity_revision(first_state), 1)
+        topic = group_reply.GroupTopic()
+        topic.opened_at -= 3
+        topic.add(GroupMessageEvent.model_construct(message_id=1, time=1))
+        first_batch = await topic.collect()
+
+        for index in range(2, 12):
+            topic.add(GroupMessageEvent.model_construct(message_id=index, time=index))
+
+        self.assertEqual([event.message_id for event in first_batch], [1])
+        self.assertEqual(
+            [event.message_id for event in topic.recent_messages()], list(range(4, 12))
+        )
 
 
 class TopicReplyTests(TestCase):
