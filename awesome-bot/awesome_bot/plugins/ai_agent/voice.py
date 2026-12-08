@@ -32,7 +32,9 @@ class VoiceConfig(MiniMaxConfig):
     voice_tts_api_key: SecretStr = SecretStr("")
     voice_tts_model: str = "gpt-4o-mini-tts"
     voice_tts_voice: str = "coral"
-    voice_reply_mode: Literal["voice_input", "always", "command"] = "voice_input"
+    voice_reply_mode: Literal["auto", "voice_input", "always", "command"] = (
+        "voice_input"
+    )
     voice_timeout_seconds: float = Field(default=10.0, ge=1, le=60)
 
 

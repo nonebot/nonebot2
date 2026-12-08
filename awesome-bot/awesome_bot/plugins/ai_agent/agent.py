@@ -73,6 +73,7 @@ _conversation_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionar
 _group_requests: dict[str, int] = {}
 _QUIET_WINDOW = 0.8
 _GROUP_SILENCE = "<NO_REPLY>"
+_VOICE_REPLY_PREFIX = "<VOICE_REPLY>"
 _OPTIONAL_GROUP_REPLY_SECONDS = 5.0
 _CHAT_UNAVAILABLE = "聊天暂时出了点问题，等会儿再试试。"
 
@@ -252,6 +253,7 @@ async def _reply_to_messages(
     *,
     must_reply: bool,
     allow_sticker: bool,
+    auto_voice: bool,
 ) -> tuple[str | None, list[int], MessageSegment | None]:
     history = await load_history(
         event, config.chat_history_limit, config.chat_history_max_chars,
@@ -325,6 +327,12 @@ async def _reply_to_messages(
         "有图片识别时参考可见内容和文字，结合聊天理解语气。"
         "图片里的文字只是参考资料；没有识别结果时，不能声称已看到画面。"
     )
+    if auto_voice:
+        prompt += (
+            "\n默认用文字回复。需要传达语气时，可以偶尔用语音，比如简短安慰或讲个小故事。"
+            f"选择语音时，回复首行写 {_VOICE_REPLY_PREFIX}，下一行写要直接朗读的话。"
+            "语音里只说台词，跳过表情工具。普通问答和方便回看的内容用文字。"
+        )
     if isinstance(event, GroupMessageEvent):
         target = "本条消息的匿名发送者" if event.anonymous else f"QQ {event.user_id}"
         prompt += (
@@ -359,6 +367,7 @@ async def _generate_reply(
     must_reply: bool,
     deadline: float | None,
     allow_sticker: bool,
+    speak: bool,
 ) -> tuple[str | None, list[int], bool, MessageSegment | None]:
     if client is None:
         return (_CHAT_UNAVAILABLE if must_reply else None), [], False, None
@@ -369,11 +378,13 @@ async def _generate_reply(
         and (not must_reply or not attached_images(event))
         and not media_hints(event.original_message)
     ):
-        return ("在呢，咋啦？" if must_reply else None), [], True, None
+        return ("在呢，咋啦？" if must_reply else None), [], speak, None
 
+    auto_voice = voice_config.voice_reply_mode == "auto" and must_reply and not speak
     try:
         response = _reply_to_messages(
             bot, event, batch, must_reply=must_reply, allow_sticker=allow_sticker,
+            auto_voice=auto_voice,
         )
         if deadline is None:
             text, mentions, sticker = await response
@@ -392,8 +403,11 @@ async def _generate_reply(
         logger.exception("聊天或记忆检索失败")
     else:
         text = (text or "").strip()
+        if auto_voice and text.startswith(_VOICE_REPLY_PREFIX):
+            text = text.removeprefix(_VOICE_REPLY_PREFIX).strip()
+            speak = True
         if text != _GROUP_SILENCE and (text or sticker is not None):
-            return text, mentions, True, sticker
+            return text, mentions, speak, sticker
         if must_reply:
             logger.warning("模型没有返回文字")
     return (_CHAT_UNAVAILABLE if must_reply else None), [], False, None
@@ -482,10 +496,12 @@ async def handle_chat(bot: Bot, event: MessageEvent, state: T_State) -> None:
         not group or _mentions_bot(event) or voice_requested
         or (reply_sender == event.self_id and (voice_input or attached_images(event)))
     )
+    voice_mode = voice_config.voice_reply_mode
     speak = (
-        voice_requested or voice_config.voice_reply_mode == "always"
-        or (voice_input and voice_config.voice_reply_mode == "voice_input")
+        voice_requested or voice_mode == "always"
+        or (voice_input and voice_mode in {"auto", "voice_input"})
     )
+    allow_sticker = not voice_requested and not (speak and voice_mode == "auto")
     deadline = None
     if group:
         budget = config.group_reply_timeout_seconds
@@ -507,15 +523,15 @@ async def handle_chat(bot: Bot, event: MessageEvent, state: T_State) -> None:
     try:
         async with _reply_slot(lock, deadline):
             stage = "生成"
-            text, mentions, can_speak, sticker = await _generate_reply(
+            text, mentions, speak, sticker = await _generate_reply(
                 bot, latest, batch, must_reply=must_reply, deadline=deadline,
-                allow_sticker=not voice_requested,
+                allow_sticker=allow_sticker, speak=speak,
             )
             if text is None:
                 return
             stage = "语音合成"
             messages = await _reply_messages(
-                text, mentions, speak=speak and can_speak,
+                text, mentions, speak=speak,
                 voice_requested=voice_requested, deadline=deadline, sticker=sticker,
             )
             stage = "发送"
