@@ -35,6 +35,7 @@ class VoiceConfig(MiniMaxConfig):
     voice_reply_mode: Literal["auto", "voice_input", "always", "command"] = (
         "voice_input"
     )
+    voice_auto_reply_chance: float = Field(default=0.04, ge=0, le=1)
     voice_timeout_seconds: float = Field(default=10.0, ge=1, le=60)
 
 

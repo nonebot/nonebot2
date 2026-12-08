@@ -50,6 +50,7 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         with (
             patch.object(agent, "_generate_reply", draft),
             patch.object(agent, "should_quote_group_reply", return_value=True),
+            patch.object(agent, "random", return_value=0.75),
         ):
             await agent._reply_directly(bot, [event], {}, "group:20")
 
@@ -60,6 +61,24 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         self.assertEqual(list(second.args[1]), [MessageSegment.text("先吃点东西吧")])
         self.assertFalse(second.kwargs["reply_message"])
 
+    async def test_same_short_reply_can_be_sent_as_one_message(self) -> None:
+        event = PrivateMessageEvent.model_construct(
+            message_id=10, message=Message(), original_message=Message(),
+        )
+        bot = Mock(send=AsyncMock())
+        draft = AsyncMock(return_value=(BURST, [], False, None))
+        with (
+            patch.object(agent, "_generate_reply", draft),
+            patch.object(agent, "random", return_value=0.25),
+        ):
+            await agent._reply_directly(bot, [event], {}, "private:10")
+
+        bot.send.assert_awaited_once()
+        self.assertEqual(
+            bot.send.await_args.args[1].extract_plain_text(),
+            "你这也太拼了\n先吃点东西吧",
+        )
+
     async def test_private_reply_preserves_multiline_code_and_links(self) -> None:
         event = PrivateMessageEvent.model_construct(
             message_id=10, message=Message(), original_message=Message(),
@@ -67,9 +86,13 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         bot = Mock(send=AsyncMock())
         text = "可以这样写。\n\n```py\nprint('你好！')\n```\nhttps://example.com/?a=1"
         draft = AsyncMock(return_value=(text, [], False, None))
-        with patch.object(agent, "_generate_reply", draft):
+        with (
+            patch.object(agent, "_generate_reply", draft),
+            patch.object(agent, "random", return_value=0.75) as draw,
+        ):
             await agent._reply_directly(bot, [event], {}, "private:10")
 
+        draw.assert_called_once_with()
         bot.send.assert_awaited_once()
         self.assertEqual(list(bot.send.await_args.args[1]), [MessageSegment.text(text)])
 
@@ -83,6 +106,7 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         with (
             patch.object(agent, "_generate_reply", draft),
             patch.object(agent, "synthesize_voice", synthesize),
+            patch.object(agent, "random", return_value=0.75),
         ):
             bot = Mock(send=AsyncMock())
             await agent._reply_directly(bot, [event], {}, "private:10")
@@ -99,3 +123,58 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         self.assertEqual(list(audio.args[1]), [record])
         self.assertEqual(list(first.args[1]), [MessageSegment.text("你这也太拼了")])
         self.assertEqual(list(second.args[1]), [MessageSegment.text("先吃点东西吧")])
+
+    async def test_random_media_only_offers_the_selected_format(self) -> None:
+        event = PrivateMessageEvent.model_construct(
+            message_id=10, message=Message(), original_message=Message(),
+        )
+        record = MessageSegment.record("speech-id")
+        sticker = MessageSegment.face(182)
+        for draws, draft, expected, allow_sticker, auto_voice in (
+            ([0.5, 0.5], "好呀", [MessageSegment.text("好呀")], False, False),
+            ([0.5, 0.05], "好呀", [MessageSegment.text("好呀"), sticker], True, False),
+            ([0.02], "<VOICE_REPLY>\n好呀", [record], False, True),
+        ):
+            with self.subTest(draws=draws):
+                bot = Mock(send=AsyncMock())
+                generate = AsyncMock(
+                    return_value=(draft, [], sticker if allow_sticker else None),
+                )
+                with (
+                    patch.object(agent, "client", Mock()),
+                    patch.object(agent.voice_config, "voice_reply_mode", "auto"),
+                    patch.object(agent, "random", side_effect=draws),
+                    patch.object(agent, "_reply_to_messages", generate),
+                    patch.object(
+                        agent, "synthesize_voice", AsyncMock(return_value=record),
+                    ),
+                ):
+                    await agent._reply_directly(bot, [event], {}, "private:10")
+
+                generate.assert_awaited_once_with(
+                    bot, event, [event],
+                    allow_sticker=allow_sticker, auto_voice=auto_voice,
+                )
+                bot.send.assert_awaited_once()
+                self.assertEqual(list(bot.send.await_args.args[1]), expected)
+
+    async def test_voice_command_uses_voice_without_a_random_draw(self) -> None:
+        message = Message("/语音 你好")
+        event = PrivateMessageEvent.model_construct(
+            message_id=10, message=message, original_message=message,
+        )
+        bot = Mock(send=AsyncMock())
+        record = MessageSegment.record("speech-id")
+        with (
+            patch.object(agent, "client", Mock()),
+            patch.object(agent, "random") as draw,
+            patch.object(
+                agent, "_reply_to_messages", AsyncMock(return_value=("好呀", [], None)),
+            ),
+            patch.object(agent, "synthesize_voice", AsyncMock(return_value=record)),
+        ):
+            await agent._reply_directly(bot, [event], {}, "private:10")
+
+        draw.assert_not_called()
+        bot.send.assert_awaited_once()
+        self.assertEqual(list(bot.send.await_args.args[1]), [record])

@@ -83,7 +83,7 @@ xvfb-run -a "$HOME/Napcat/opt/QQ/qq" --no-sandbox
 
 - **听语音**。NapCat 取得录音后，由 MiniMax 进行转写。
 - **发语音**。MiniMax 合成 MP3，再由 NapCat 发出 QQ 语音条。`MINIMAX_TTS_VOICE` 默认使用「温暖少女」。[MiniMax 系统音色列表](https://platform.minimax.cn/docs/faq/system-voice-id)
-- **选择怎样回复**。`VOICE_REPLY_MODE=auto` 时，小黎在私聊和需要回复的群消息中可根据语境主动发语音，平时仍以文字为主，也会尝试用语音回语音。`voice_input` 只在收到语音时自动尝试，`always` 尽量都用语音，`command` 只通过 `/语音` 触发。所有模式都支持 `/语音 你今天怎么样`。合成不可用或群聊剩余时间不足时，小黎会使用文字回复。
+- **选择怎样回复**。`VOICE_REPLY_MODE=auto` 时，私聊和需要回复的群消息按 `VOICE_AUTO_REPLY_CHANCE` 抽取语音机会，默认 4%，再根据语境决定是否适合朗读。`voice_input` 只在收到语音时自动尝试，`always` 尽量都用语音，`command` 只通过 `/语音` 触发。所有模式都支持 `/语音 你今天怎么样`。合成不可用或群聊剩余时间不足时，小黎会使用文字回复。
 
 可将语音配置从 `.env.example` 复制到 `.env`，修改后重启 `nb run`。语音转写用于当前回复，聊天记录保留 QQ 原始语音消息段。
 
@@ -95,7 +95,7 @@ xvfb-run -a "$HOME/Napcat/opt/QQ/qq" --no-sandbox
 
 ## QQ 表情和表情包
 
-小黎根据上下文决定是否选一个 QQ 内置表情或本地表情包。普通回复默认不带表情包。选中时可以和文字放在同一条消息里，也可以单独发送。
+没选中语音的回复按 `CHAT_STICKER_CHANCE` 抽取表情机会，默认 10%。抽中后，小黎根据上下文选择合适的 QQ 内置表情或本地表情包，可以配一句文字，也可以单独发送。
 
 将自己的图片放在 `awesome-bot/data/stickers/`，例如 `庆祝.gif`。文件名不含扩展名的部分就是可选择的名称。支持 PNG、GIF、JPEG 和 WebP，单个文件最多 3 MiB。
 

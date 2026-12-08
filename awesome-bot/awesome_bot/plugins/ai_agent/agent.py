@@ -3,8 +3,9 @@ import json
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from random import random
 from time import time
-from typing import cast
+from typing import Literal, cast
 from weakref import WeakValueDictionary
 
 from nonebot import get_plugin_config, logger, on_message
@@ -90,12 +91,13 @@ _GROUP_SILENCE = "<NO_REPLY>"
 _VOICE_REPLY_PREFIX = "<VOICE_REPLY>"
 _TEXT_BURST_PREFIX = "<QQ_SPLIT>"
 _MAX_TEXT_BURST_MESSAGES = 3
+_SINGLE_MESSAGE_CHANCE = 0.5
 _TEXT_BURST_PROMPT = f"""\
 
 
-一条闲聊消息尽量只说一句。确实有两三句独立的短话时，分开连发。
-连发时首行只写 {_TEXT_BURST_PREFIX}。
-接下来每行写一条短消息，最多 {_MAX_TEXT_BURST_MESSAGES} 条。
+闲聊一句话够用就直接说一句。有两三句独立的短话时，可以写成下面的格式。
+首行只写 {_TEXT_BURST_PREFIX}，后面每行一句，最多 {_MAX_TEXT_BURST_MESSAGES} 句。
+这些短句可以放进一条消息，也可以分开发，由发送时随机决定。
 比如对方说刚忙完，连饭都忘了吃，可以回复
 {_TEXT_BURST_PREFIX}
 你这也太拼了
@@ -105,6 +107,7 @@ _TEXT_BURST_PROMPT = f"""\
 _OPTIONAL_GROUP_REPLY_SECONDS = 8.0
 _TOPIC_RECHECK_MESSAGES = 6
 _CHAT_UNAVAILABLE = "聊天暂时出了点问题，等会儿再试试"
+_ReplyMode = Literal["text", "sticker", "auto_voice", "voice"]
 
 
 def _should_answer(event: MessageEvent) -> bool:
@@ -405,11 +408,11 @@ async def _generate_reply(
     batch: Sequence[MessageEvent],
     *,
     deadline: float | None,
-    allow_sticker: bool,
-    speak: bool,
+    mode: _ReplyMode,
 ) -> tuple[str, list[int], bool, MessageSegment | None]:
     if client is None:
         return _CHAT_UNAVAILABLE, [], False, None
+    speak = mode == "voice"
     if (
         isinstance(event, GroupMessageEvent)
         and voice_segment(event) is None
@@ -419,10 +422,10 @@ async def _generate_reply(
     ):
         return "在呢，咋啦", [], speak, None
 
-    auto_voice = voice_config.voice_reply_mode == "auto" and not speak
+    auto_voice = mode == "auto_voice"
     try:
         response = _reply_to_messages(
-            bot, event, batch, allow_sticker=allow_sticker,
+            bot, event, batch, allow_sticker=mode == "sticker",
             auto_voice=auto_voice,
         )
         if deadline is None:
@@ -441,9 +444,9 @@ async def _generate_reply(
         logger.exception("聊天或记忆检索失败")
     else:
         text = (text or "").strip()
-        if auto_voice and text.startswith(_VOICE_REPLY_PREFIX):
+        if text.startswith(_VOICE_REPLY_PREFIX):
             text = text.removeprefix(_VOICE_REPLY_PREFIX).strip()
-            speak = True
+            speak = speak or auto_voice
         if text != _GROUP_SILENCE and (
             sticker is not None or text not in {"", _TEXT_BURST_PREFIX}
         ):
@@ -480,6 +483,8 @@ async def _reply_messages(
             messages.append(reply_segments(speech, mentions))
         elif voice_requested:
             parts[0] = f"语音暂时发不出去，我先用文字回你\n{parts[0]}"
+    if len(parts) > 1 and random() < _SINGLE_MESSAGE_CHANCE:
+        parts = ["\n".join(parts)]
     if sticker is not None and not parts[0]:
         return [reply_segments(sticker, mentions)]
     messages.extend(
@@ -628,6 +633,17 @@ async def _handle_group_topic(
         del _group_topics[key]
 
 
+def _choose_reply_mode(*, voice_input: bool, voice_requested: bool) -> _ReplyMode:
+    mode = voice_config.voice_reply_mode
+    if voice_requested or mode == "always" or (voice_input and mode == "voice_input"):
+        return "voice"
+    if mode == "auto" and random() < voice_config.voice_auto_reply_chance:
+        return "auto_voice"
+    if random() < config.chat_sticker_chance:
+        return "sticker"
+    return "text"
+
+
 async def _reply_directly(
     bot: Bot, batch: Sequence[MessageEvent], state: T_State, key: str,
     *, deadline: float | None = None,
@@ -635,12 +651,7 @@ async def _reply_directly(
     latest = batch[-1]
     voice_input = any(voice_segment(item) is not None for item in batch)
     voice_requested = any(is_voice_command(item.get_plaintext()) for item in batch)
-    voice_mode = voice_config.voice_reply_mode
-    speak = (
-        voice_requested or voice_mode == "always"
-        or (voice_input and voice_mode in {"auto", "voice_input"})
-    )
-    allow_sticker = not voice_requested and not (speak and voice_mode == "auto")
+    mode = _choose_reply_mode(voice_input=voice_input, voice_requested=voice_requested)
     lock = _conversation_locks.setdefault(key, asyncio.Lock())
 
     stage = "排队"
@@ -648,8 +659,7 @@ async def _reply_directly(
         async with _reply_slot(lock, deadline):
             stage = "生成"
             text, mentions, speak, sticker = await _generate_reply(
-                bot, latest, batch, deadline=deadline,
-                allow_sticker=allow_sticker, speak=speak,
+                bot, latest, batch, deadline=deadline, mode=mode,
             )
             stage = "语音合成"
             messages = await _reply_messages(

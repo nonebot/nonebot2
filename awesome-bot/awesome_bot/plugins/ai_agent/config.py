@@ -12,6 +12,7 @@ class Config(MiniMaxConfig):
     # 可在 .env 中用 CHAT_HISTORY_LIMIT / CHAT_HISTORY_MAX_CHARS 覆盖。
     chat_history_limit: int = Field(default=30, ge=1, le=100)
     chat_history_max_chars: int = Field(default=12000, ge=1000, le=100000)
+    chat_sticker_chance: float = Field(default=0.10, ge=0, le=1)
     group_reply_timeout_seconds: float = Field(default=12.0, ge=1, le=120)
     group_proactive_reply_enabled: bool = False
     group_topic_cooldown_seconds: float = Field(default=30.0, ge=0, le=600)
