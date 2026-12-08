@@ -523,7 +523,7 @@ async def _review_reply(
         checked = checked.partition("\n")[2].lstrip()
     if not checked.startswith(_FINAL_REPLY_PREFIX):
         return draft
-    revised = checked.removeprefix(_FINAL_REPLY_PREFIX).strip()
+    revised = checked.removeprefix(_FINAL_REPLY_PREFIX).removesuffix("</FINAL>").strip()
     reserved = (
         *_REPLY_ROUTING_PREFIXES, _CHECK_REPLY_PREFIX, _REPLY_GOAL_PREFIX, _FINAL_REPLY_PREFIX,
         _NO_REPLY, _ASK_CALLER_PREFIX,

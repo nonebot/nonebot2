@@ -661,7 +661,9 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
                 content="<ASK_CALLER>这只猫的眼神都在等夸了，你找我什么事？", tool_calls=[],
             ))]),
             SimpleNamespace(choices=[SimpleNamespace(
-                message=SimpleNamespace(content=f"<GOAL>给发图人一句夸奖\n<FINAL>{final}"),
+                message=SimpleNamespace(
+                    content=f"<GOAL>给发图人一句夸奖\n<FINAL>{final}</FINAL>",
+                ),
                 finish_reason="stop",
             )]),
         ])
