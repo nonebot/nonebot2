@@ -368,7 +368,7 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         self.assertEqual(list(bot.send.await_args.args[1]), [record])
 
     async def test_voice_invitation_leaves_the_choice_to_xiaoli(self) -> None:
-        message = Message("你能不能发语音")
+        message = Message("可以语音吗")
         event = PrivateMessageEvent.model_construct(
             self_id=123, user_id=555, message_id=10, time=int(time()),
             message=message, original_message=message, sub_type="friend",
@@ -376,7 +376,9 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         bot = Mock(send=AsyncMock())
         record = MessageSegment.record("speech-id")
         answer = AsyncMock(side_effect=[
-            ("<VOICE_REPLY>\n在呢，听得见嘛", [], None), ("我这会儿先打字哈", [], None),
+            ("<VOICE_REPLY>\n在呢，听得见嘛", [], None),
+            ("我这会儿不方便开口", [], None),
+            ("这能力没开", [], None),
         ])
         personality = Mock(hints=Mock(return_value=()))
         synthesize = AsyncMock(return_value=record)
@@ -397,10 +399,12 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         ):
             await agent._reply_directly(bot, [event], {}, "private:555")
             await agent._reply_directly(bot, [event], {}, "private:555")
+            await agent._reply_directly(bot, [event], {}, "private:555")
 
         draw.assert_not_called()
         self.assertIn("熟悉程度", answer.await_args.args[1][0]["content"])
         synthesize.assert_awaited_once_with("在呢，听得见嘛", timeout=None)
-        first, second = bot.send.await_args_list
+        first, second, third = bot.send.await_args_list
         self.assertEqual(list(first.args[1]), [record])
-        self.assertEqual(second.args[1].extract_plain_text(), "我这会儿先打字哈")
+        self.assertEqual(second.args[1].extract_plain_text(), "我这会儿不方便开口")
+        self.assertEqual(third.args[1].extract_plain_text(), "我这会儿先打字哈")

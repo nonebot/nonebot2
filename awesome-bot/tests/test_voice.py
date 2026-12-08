@@ -29,16 +29,27 @@ class VoiceTests(IsolatedAsyncioTestCase):
     def test_voice_invitation_is_addressed_to_xiaoli(self) -> None:
         for text in (
             "你能不能发语音", "小黎，能发条语音吗", "可以用语音回我吗",
-            "给我发段语音听听", "我想听你的声音",
+            "给我发段语音听听", "我想听你的声音", "可以语音吗", "你能用语音吗？",
+            "小黎，语音一下可以吗？", "这会儿方便语音吗",
         ):
             with self.subTest(text=text):
                 self.assertTrue(voice.is_voice_invitation(text))
         for text in (
             "我能给你发语音吗", "别发语音", "你发语音挺方便的",
-            "能用语音识别吗", "可以发语音通话邀请吗",
+            "能用语音识别吗", "可以发语音通话邀请吗", "我可以语音吗", "可以语音通话吗",
         ):
             with self.subTest(text=text):
                 self.assertFalse(voice.is_voice_invitation(text))
+
+    def test_voice_denial_looks_for_capability_language(self) -> None:
+        for text in (
+            "这能力没开", "目前不支持发语音", "语音功能尚未启用", "我不会发语音",
+        ):
+            with self.subTest(text=text):
+                self.assertTrue(voice.is_voice_capability_denial(text))
+        for text in ("我在地铁上，不方便开口", "会呀，我这会儿先打字哈", "可以呀"):
+            with self.subTest(text=text):
+                self.assertFalse(voice.is_voice_capability_denial(text))
 
     async def test_napcat_transcribes_by_message_id(self) -> None:
         bot = SimpleNamespace(call_api=AsyncMock(return_value={"text": " 你好小黎 "}))
