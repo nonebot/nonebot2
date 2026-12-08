@@ -18,6 +18,7 @@ from nonebot.adapters.onebot.v11 import (
 )
 from nonebot.adapters.onebot.v11.exception import ActionFailed
 
+# 用测试包加载回复模块，使这组用例只启动替身服务和模拟的 QQ 适配器。
 PACKAGE = "_chat_replies_subject"
 package = ModuleType(PACKAGE)
 package.__path__ = [

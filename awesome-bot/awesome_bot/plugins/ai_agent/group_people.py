@@ -334,6 +334,7 @@ class GroupPeople:
 
         revision = directory.recall_revision
         names = await read_group_aliases(*key)
+        # 查询期间若发生撤回，丢弃旧快照，由撤回流程加载最新证据。
         if directory.recall_revision == revision:
             directory.learned_names = names
             directory.name_index = None
@@ -396,6 +397,7 @@ class GroupPeople:
 
         try:
             while infer or directory.pending_intros:
+                # 让刚到的自我介绍先入库，称呼才能绑定可回查的原始消息。
                 await asyncio.sleep(_LEARN_DELAY)
                 explicit = [
                     fact

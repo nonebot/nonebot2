@@ -52,6 +52,7 @@ async def find_recent_group_messages_by_sender(
 
 
 async def can_reply_to_group_message(self_id: int, target: GroupReplyTarget) -> bool:
+    """桥接回复发送前确认原消息仍可见，且小黎尚未发出有效引用回复。"""
     return bool(await mysql_pool.fetch_val(
         query="""
             SELECT 1 FROM group_messages AS original
@@ -140,4 +141,5 @@ async def get_recent_messages(
             "current_message_id": current_message_id, "limit": limit,
         },
     )
+    # SQL 先取最新窗口，调用方按正序读取来恢复对话顺序。
     return [dict(row) for row in reversed(rows)]

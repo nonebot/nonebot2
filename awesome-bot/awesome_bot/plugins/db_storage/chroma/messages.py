@@ -1,3 +1,5 @@
+"""维护聊天原文的向量副本，查询时只在调用方提供的近期窗口内排序。"""
+
 from ..schemas import ConversationScope
 from .connection import run
 from .embeddings import encode
@@ -59,6 +61,7 @@ async def search_messages(
         raise ValueError("召回数量必须是 1 到 100 的整数")
     if not message_record_ids:
         return {"ids": [[]], "documents": [[]], "metadatas": [[]], "distances": [[]]}
+    # 先用 MySQL 选出的记录 ID 限定候选，避免全量召回再过滤导致结果不足。
     vector_ids = [_record_id(scope, record) for record in message_record_ids]
 
     def search(collection):

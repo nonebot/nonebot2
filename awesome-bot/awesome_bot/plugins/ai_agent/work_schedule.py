@@ -52,6 +52,7 @@ def weekday_focus(now: datetime) -> WorkFocus | None:
 
 
 def work_load(now: datetime) -> Literal["项目工作", "杂事", "空闲"]:
+    # 工作量随日期轮换，同一天重启仍能得到一致的日程。
     rotation = ("项目工作", "项目工作", "杂事", "空闲", "项目工作")
     slot = (now.weekday() + 2 * now.isocalendar().week) % len(rotation)
     return rotation[slot]

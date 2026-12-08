@@ -92,6 +92,7 @@ async def search_chat_messages(
     top_k = min(top_k, 10)
     if not query.strip():
         raise ValueError("查询内容不能为空")
+    # 先由 MySQL 确定会话内的可见消息，再在限定窗口里做语义排序。
     message_record_ids = await get_recent_message_ids(
         scope, config.rag_recent_message_limit, exclude_message_id=exclude_message_id,
     )

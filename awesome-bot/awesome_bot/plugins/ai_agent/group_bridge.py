@@ -215,6 +215,7 @@ class GroupBridge:
                 ],
                 max_tokens=120,
             )
+            # 生成期间原消息可能被撤回，也可能已经收到小黎的回复。
             if not await storage.api.can_reply_to_group_message(event.self_id, target):
                 raise GroupBridgeError(_UNAVAILABLE_TARGET)
             await bot.send_group_msg(

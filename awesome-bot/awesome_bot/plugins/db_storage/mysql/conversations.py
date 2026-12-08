@@ -4,6 +4,7 @@ from databases import Database
 
 
 async def get_or_create_conversation(self_id: str, message_type: str, user_id: str | None=None, group_id: str | None=None):
+    """依赖数据库唯一键，在并发收发中复用同一机器人和同一会话的记录。"""
     values = {
         "self_id": str(self_id),
         "message_type": message_type,
@@ -30,6 +31,7 @@ async def get_or_create_conversation(self_id: str, message_type: str, user_id: s
             """,
             values=values,
         )
+        # 私聊与群聊各有一个空目标字段，<=> 可以把对应的两个 NULL 判为相等。
         conversation_id=await mysql_pool.fetch_val(
             query="""
                 SELECT id

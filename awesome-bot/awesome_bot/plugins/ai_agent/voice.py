@@ -283,6 +283,7 @@ async def synthesize_voice(
     *,
     timeout: float | None = None,
 ) -> MessageSegment | None:
+    """在回复剩余预算内合成 QQ 语音，返回 None 时由调用方处理文字回复。"""
     key = config.minimax_api_key if config.minimax_enabled else config.voice_tts_api_key
     api_key = key.get_secret_value()
     if not api_key or not 0 < len(text) <= _MAX_SPEECH_CHARACTERS:

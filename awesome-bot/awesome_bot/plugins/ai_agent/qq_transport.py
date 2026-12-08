@@ -36,6 +36,7 @@ async def _wait_for_send_route(bot: Bot, deadline: float) -> bool:
 async def send_chat_message(
     bot: Bot, event: MessageEvent, message: Message, **options: Any,
 ) -> bool:
+    """发送前若断线，在本次预算内短暂等待路由恢复，然后尝试一次发送。"""
     if not _has_send_route(bot):
         loop = asyncio.get_running_loop()
         start = loop.time()

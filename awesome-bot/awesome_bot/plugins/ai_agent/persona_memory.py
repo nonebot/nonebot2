@@ -112,6 +112,7 @@ async def use_persona_memory(
     event: MessageEvent,
     operation: str,
 ) -> str:
+    # 工具执行时再次核对会话权限，避免模型自行调用未开放的读写操作。
     if name not in PERSONA_TOOL_NAMES or not can_share_personal_details(event):
         return '{"status":"unavailable"}'
     if name == "remember_life" and not is_admin_private(event):
@@ -126,6 +127,7 @@ async def use_persona_memory(
         payload = {
             **arguments,
             "on_date": event_day.isoformat(),
+            # 同一条消息中的同一次写入沿用请求 ID，便于 Muse 对重试去重。
             "request_id": hashlib.sha256(f"{source}:{operation}".encode()).hexdigest(),
         }
 

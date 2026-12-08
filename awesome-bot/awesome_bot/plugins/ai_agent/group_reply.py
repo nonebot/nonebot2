@@ -96,6 +96,7 @@ class GroupTopicReply:
 
 @dataclass
 class GroupTopic:
+    """收集阶段等待消息停顿，生成阶段继续保留最近一批用于复判。"""
     events: deque[GroupMessageEvent] = field(
         default_factory=lambda: deque(maxlen=_TOPIC_MAX_MESSAGES)
     )
@@ -119,6 +120,7 @@ class GroupTopic:
 
     async def collect(self) -> list[GroupMessageEvent]:
         loop = asyncio.get_running_loop()
+        # 连续刷屏时按首条消息设置上限，避免静默窗口被无限延后。
         cutoff = self.opened_at + _TOPIC_MAX_WAIT_SECONDS
         while True:
             delay = min(cutoff, self.last_arrival + _TOPIC_QUIET_SECONDS) - loop.time()
@@ -143,6 +145,7 @@ def parse_topic_reply(
     followups: set[int],
     followups_only: bool = False,
 ) -> GroupTopicReply | None:
+    """把模型选的编号和受话对象校验回当前批次，防止错回到别的消息。"""
     match = _TOPIC_REPLY.fullmatch((text or "").strip())
     if match is None:
         return None

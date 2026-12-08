@@ -108,6 +108,7 @@ async def collect_image_text(
     bot: Bot,
     events: Sequence[MessageEvent],
 ) -> dict[int, str]:
+    """优先识别本批最近的图片，按消息 ID 归并文字以保留原发言归属。"""
     if not config.image_ocr_enabled:
         return {}
     targets = [

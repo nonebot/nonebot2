@@ -42,6 +42,7 @@ def answer_public_question(question: str) -> tuple[str, str | None]:
 
 
 def run_personal_project(persona_id: str, today: date) -> Path:
+    """运行本地资料助手的演示用例，按角色和日期保存一次报告。"""
     directory = _PROJECT_DATA / persona_id
     result = directory / f"{today.isoformat()}.md"
     if result.is_file():
@@ -69,6 +70,7 @@ def run_personal_project(persona_id: str, today: date) -> Path:
         temporary.write("\n".join(lines) + "\n")
     temporary_path = Path(temporary.name)
     try:
+        # 报告完整写完才替换目标文件，读取端只会看到完整报告。
         temporary_path.replace(result)
     finally:
         temporary_path.unlink(missing_ok=True)

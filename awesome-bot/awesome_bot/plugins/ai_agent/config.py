@@ -22,6 +22,7 @@ class Config(MiniMaxConfig):
 
     @model_validator(mode="after")
     def use_minimax(self) -> Config:
+        # 共用聊天客户端，启用 MiniMax 后以统一的供应商配置为准。
         if self.minimax_enabled:
             self.chat_api_key = self.minimax_api_key.get_secret_value()
             self.chat_base_url = f"{self.minimax_base_url}/v1"

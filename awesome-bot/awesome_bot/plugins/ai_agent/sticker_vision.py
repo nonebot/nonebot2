@@ -134,6 +134,7 @@ def _read_native_face(number: str) -> bytes | None:
 
 
 async def _read_qq_media(bot: Bot, segment: MessageSegment) -> bytes | None:
+    """从适配器媒体字段或 QQ 来源取得有大小上限的图片、表情或视频。"""
     source = segment.data
     if segment.type == "face":
         number = native_face_id(source)
@@ -254,6 +255,7 @@ async def _describe(
     if key in _descriptions:
         _descriptions.move_to_end(key)
         return _descriptions[key]
+    # 抽帧和图像重编码是同步工作，在线程中处理，避免阻塞收消息。
     extract_frames = _video_urls if segment.type == "video" else _image_urls
     if not (urls := await asyncio.to_thread(extract_frames, data)):
         return None

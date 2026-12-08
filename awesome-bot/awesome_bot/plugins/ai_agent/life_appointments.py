@@ -161,6 +161,7 @@ def _set_appointment(
     *,
     status: Literal["offered", "confirmed", "automatic"],
 ) -> bool:
+    # 新提议可以等确认，已有的正式约聊继续有效。自动邀约只填补空位。
     due = offered_for if status != "offered" else None
     with closing(_connect()) as db, db:
         return bool(
@@ -203,6 +204,7 @@ def _due_appointments(bot: int, now: int) -> list[tuple[int, int]]:
 
 
 def _claim_appointment(bot: int, person: int, due: int, now: int) -> bool:
+    """发送前占用仍然有效的约聊，避免并发重复发送或送出已改期的邀约。"""
     with closing(_connect()) as db, db:
         return bool(
             db.execute(

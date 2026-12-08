@@ -113,6 +113,7 @@ async def _generation(
     prompt: str,
     usage: str,
 ) -> AsyncIterator[httpx.AsyncClient]:
+    """统一授权与会话占用，让同一个账号同时只发起一项生成任务。"""
     await _check_access(matcher, event)
     if not prompt:
         await matcher.finish(usage)

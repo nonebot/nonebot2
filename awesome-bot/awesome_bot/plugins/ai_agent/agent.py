@@ -1,3 +1,5 @@
+"""编排 QQ 消息合批、群聊意图判断、工具调用和回复发送。"""
+
 import asyncio
 import json
 import re
@@ -219,6 +221,7 @@ def _remember_group_recipient(event: GroupMessageEvent, reply: str) -> None:
     _recent_group_replies[key] = previous
 
     def expire() -> None:
+        # 同一个人可能已经收到新回复，旧计时器只清理自己登记的那一轮。
         if _recent_group_replies.get(key) is previous:
             _recent_group_replies.pop(key, None)
 
@@ -247,6 +250,7 @@ def _group_deadline(event: GroupMessageEvent, budget: float) -> float:
 async def _reply_slot(
     lock: asyncio.Lock, deadline: float | None,
 ) -> AsyncIterator[None]:
+    """排队等待计入回复时限，离开上下文时释放锁。"""
     if deadline is None:
         await lock.acquire()
     else:
@@ -259,6 +263,7 @@ async def _reply_slot(
 
 @contextmanager
 def _group_request(key: str) -> Iterator[None]:
+    # 直接回复一开始排队，就让尚未发送的主动接话让出处理机会。
     _group_requests[key] = _group_requests.get(key, 0) + 1
     try:
         if topic := _group_topics.get(key):
@@ -314,6 +319,7 @@ _pending_messages: dict[str, _PendingMessages] = {}
 async def _collect_messages(
     key: str, event: PrivateMessageEvent,
 ) -> list[PrivateMessageEvent] | None:
+    """同一私聊的一阵连发只由首个处理器生成一轮回复。"""
     loop = asyncio.get_running_loop()
     now = loop.time()
     pending = _pending_messages.get(key)
@@ -377,6 +383,7 @@ async def _answer(
     *,
     allow_sticker: bool,
 ) -> tuple[str | None, list[int], MessageSegment | None]:
+    """让模型根据实际工具结果作答，待 @ 的成员和表情留给发送阶段。"""
     if client is None:
         return None, [], None
     tools = list(TOOLS)
@@ -457,6 +464,7 @@ async def _review_reply(
     allow_silence: bool = False,
     require_review: bool = False,
 ) -> str | None:
+    """复核发送前的正文，并保留原回复已有的接话和发送标记。"""
     model = client
     fallback = None if require_review else draft
     timeout = _REPLY_REVIEW_SECONDS
@@ -510,6 +518,7 @@ async def _review_reply(
         *messages[1:],
     ]
     if messages[-1]["role"] == "tool":
+        # 工具结果后接回原草稿，复核可以辨别实际结果和草稿中的声称。
         context.append({"role": "assistant", "content": body})
     context.append({"role": "user", "content": f"[发送前复核] {review_input}"})
     try:
@@ -604,6 +613,7 @@ async def _reply_to_messages(
     group_turn: _RecentGroupReply | None = None,
     deadline: float | None = None,
 ) -> tuple[str | None, list[int], MessageSegment | None]:
+    """先并行准备会话和媒体资料，再生成正文并按当前预算复核。"""
     history, image_text, vision = await asyncio.gather(
         load_history(
             event, config.chat_history_limit, config.chat_history_max_chars,
@@ -951,10 +961,12 @@ async def _send_reply(
             remaining = _remaining(deadline)
             if not sent and not remaining:
                 raise asyncio.TimeoutError
+            # 第一条要及时送达。开始发送后，为剩余分条保留最小发送时限。
             options["_timeout"] = (
                 max(remaining, _GROUP_FOLLOWUP_SEND_TIMEOUT) if sent else remaining
             )
         if isinstance(event, GroupMessageEvent):
+            # 群消息被刷走时只给第一条加引用，后续分条沿用同一次答复。
             options["reply_message"] = not sent and should_quote_group_reply(
                 event, state,
             )
@@ -978,6 +990,7 @@ async def _send_reply(
 async def _choose_group_topic_reply(
     bot: Bot, batch: Sequence[GroupMessageEvent], *, followups_only: bool = False,
 ) -> GroupTopicReply | None:
+    """限制可回复对象，同时保留旁人的发言作为意图判断的上下文。"""
     model = client
     if model is None:
         return None
@@ -1100,6 +1113,7 @@ async def _run_group_topic(
                     timeout=_remaining(deadline),
                 )
                 if topic.events and topic.events[-1].message_id != last_checked:
+                    # 复判期间又有人发言，旧草稿可能已被群友回答或失去时机。
                     return
             if selected is None or topic.interrupted or _group_requests.get(key):
                 return

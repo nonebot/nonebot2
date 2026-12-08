@@ -90,6 +90,7 @@ def format_history(
     history: list[ChatCompletionMessageParam] = []
     remaining = max_chars
     for row in reversed(rows):
+        # 本批消息会另行放进最新一轮，历史里再放一次会干扰发言顺序。
         if row.get("message_id") in batch_message_ids:
             continue
         content = row["text_content"] or ""

@@ -296,6 +296,7 @@ function check_root_for_shell_install() {
 }
 
 function install_dependency() {
+    # QQ 本体解压到用户目录。这里通过系统包管理器安装运行依赖。
     if [ "${skip_dependencies:-n}" = y ]; then
         detect_package_manager
         log "使用已安装的系统依赖。"
@@ -522,6 +523,7 @@ function install_linuxqq_rootless() (
     mkdir -p "${INSTALL_BASE_DIR}"
     local staging
     staging=$(mktemp -d "$INSTALL_BASE_DIR/.qq.XXXXXX")
+    # 如果回滚失败，保留暂存目录中的旧 QQ 供手动恢复。
     trap 'if [ ! -d "$staging/previous-QQ" ]; then rm -rf -- "$staging"; fi' EXIT
 
     log "正在解压QQ文件..."
@@ -545,6 +547,7 @@ function install_linuxqq_rootless() (
         exit 1
     fi
     if [ -d "$TARGET_FOLDER/napcat" ]; then
+        # 先把现有 NapCat 内容带入通过校验的新 QQ，再切换安装目录。
         mkdir -p "$staged_qq/resources/app/app_launcher"
         cp -a -- "$TARGET_FOLDER/napcat" "$staged_qq/resources/app/app_launcher/" || exit 1
     fi

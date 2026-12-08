@@ -82,6 +82,7 @@ def reserve_personal_plan(
     request_id: str,
     reserved_times: tuple[datetime, ...],
 ) -> Activity | None:
+    """检查角色日程和已确认的约聊，以请求 ID 保存可重试的本地安排。"""
     start = proposal.starts_at
     if start.tzinfo is None:
         start = start.replace(tzinfo=now.tzinfo)
@@ -101,6 +102,7 @@ def reserve_personal_plan(
         return None
     if any(start <= when < end for when in reserved_times):
         return None
+    # 可能已有同一请求的落库记录，读取实际保存的时间和活动名称。
     with closing(_open_plans()) as db, db:
         db.execute(
             "INSERT OR IGNORE INTO plans VALUES (?, ?, ?, ?, ?, ?)",

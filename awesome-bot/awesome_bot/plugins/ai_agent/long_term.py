@@ -133,6 +133,7 @@ def _clean(content: str) -> str | None:
 async def _sync_index(
     scope: ConversationScope, memory_id: int | None = None, removed: tuple[int, ...] = (),
 ) -> None:
+    """MySQL 提交后同步检索索引，索引失败时仍可读取原记录。"""
     try:
         for old_id in removed:
             await storage.api.delete_memory_index(scope, old_id)
@@ -208,6 +209,7 @@ async def _process(key: tuple[int, int], message_ids: set[int]) -> None:
 
 
 def queue_private_messages(events: list[PrivateMessageEvent]) -> None:
+    """把合格的私聊消息累积到批次满额或对话静默，再启动后台提炼。"""
     if not config.memory_auto_enabled or not config.chat_api_key or not events:
         return
     eligible = [

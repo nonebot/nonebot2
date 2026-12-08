@@ -97,6 +97,7 @@ class GroupOpener:
                     logger.debug("群聊未能生成话题 ({})", type(exc).__name__)
                     text = None
                 if window.latest is not event:
+                    # 生成期间有人继续发言，从新的最后发言重新等静默。
                     continue
                 bot = get_bots().get(key[0])
                 if text and isinstance(bot, Bot):

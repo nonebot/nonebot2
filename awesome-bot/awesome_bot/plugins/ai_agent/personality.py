@@ -140,6 +140,7 @@ def _save_observations(
         ).fetchone()
         reset_after = watermark[0] if watermark is not None else -1
         for sender, message_id, event_time, observation in observations:
+            # 重置前的消息即使晚到，也不能把已清除的风格偏好加回来。
             if event_time <= reset_after:
                 continue
             inserted = db.execute(

@@ -71,6 +71,7 @@ async def _save_observation(conversation_id: int, evidence: GroupAliasEvidence) 
         """,
         {"conversation_id": conversation_id, **sources},
     )
+    # 模型提炼期间可能发生撤回。任一证据失效就放弃这条称呼。
     if len(ids) != len(sources):
         return
     record_ids = {f"msg_{index}": row["id"] for index, row in enumerate(ids)}

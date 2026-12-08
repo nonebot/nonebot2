@@ -306,6 +306,7 @@ async def advance_life(
     existing = await request_life(persona_id, "/search", {"request_id": key})
     if existing["memories"]:
         return
+    # 本地日程已占用时段，但写入 Muse 可能尚未成功。重试时沿用这次安排。
     reserved = await asyncio.to_thread(find_personal_plan, persona_id, key)
     if reserved is not None:
         await _save_plan(persona_id, now, key, reserved)

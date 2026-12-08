@@ -30,6 +30,7 @@ CREATE TABLE users (
     CONSTRAINT ck_user_birthday_day CHECK (birthday_day IS NULL OR birthday_day BETWEEN 1 AND 31)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+-- 两组会话唯一键分别用于去重和约束消息表的完整归属范围。
 CREATE TABLE conversations (
     id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY COMMENT '存储扩展：数据库内部会话 ID，不是 OneBot 消息 ID',
     self_id VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL COMMENT 'OneBot 标准字段：机器人 QQ 号，取自事件 self_id',

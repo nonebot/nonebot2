@@ -40,6 +40,7 @@ async def handle(bot: Bot, event: MessageEvent, args: Message = CommandArg()):
     text = args.extract_plain_text().strip()
     if not text:
         await muse.finish("用法：/muse 你的问题；/muse new 新话题；/muse resume；/muse status 任务ID")
+    # 群、私聊和不同发言人分别使用 Muse 会话，任务查询也受这层范围约束。
     scope = f"onebot11:{bot.self_id}:{getattr(event, 'group_id', 'private')}:{event.user_id}"
     conversation = hashlib.sha256(scope.encode()).hexdigest()
     request_id = f"qq:{event.time}:{event.message_id}"
@@ -69,6 +70,7 @@ async def handle(bot: Bot, event: MessageEvent, args: Message = CommandArg()):
             job = response.json()
             if job["state"] in {"queued", "running"}:
                 await reply(f"已接收，正在处理。任务 ID：{job['job_id']}")
+            # 本地轮询结束后，后台任务仍可继续，之后可按任务 ID 查询。
             deadline = monotonic() + config.muse_poll_seconds
             while job["state"] in {"queued", "running"} and monotonic() < deadline:
                 await asyncio.sleep(2)

@@ -105,6 +105,7 @@ async def forget_memory(scope: ConversationScope, user_id: str, memory_id: int) 
 async def recall_message(
     scope: ConversationScope, user_id: str, message_id: int,
 ) -> list[int]:
+    """撤回原文和失效其关联记忆在同一事务内完成。"""
     values = _owner(scope, user_id)
     async with mysql_pool.transaction():
         await _lock_owner(values)
@@ -164,6 +165,7 @@ async def save_memory(
     *,
     replace_id: int | None = None,
 ) -> tuple[int, int | None]:
+    """检查来源、合并重复正文，再按需替换旧记忆，操作共用一次事务。"""
     values = _owner(scope, user_id)
     target = {"conversation_id": scope.conversation_id, "user_id": user_id}
     async with mysql_pool.transaction():
