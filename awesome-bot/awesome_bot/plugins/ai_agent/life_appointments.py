@@ -63,12 +63,15 @@ FOCUS_WINDOW_KEY = "ai_agent.focus_window"
 def _is_urgent_admin_call(event: MessageEvent) -> bool:
     text = event.get_plaintext().strip().rstrip("。！!，,？? ")
     if isinstance(event, PrivateMessageEvent):
-        return text == "/快来" and is_admin_private(event)
-    return (
-        isinstance(event, GroupMessageEvent)
-        and text == "快来"
-        and mentions_bot(event)
-        and is_admin_message(event)
+        return text in {"快来快来", "/快来"} and is_admin_private(event)
+    if not isinstance(event, GroupMessageEvent) or text not in {"快来快来", "快来"}:
+        return False
+    if not is_admin_message(event):
+        return False
+    if mentions_bot(event):
+        return True
+    return text == "快来快来" and not (
+        event.reply or any(segment.type == "at" for segment in event.original_message)
     )
 
 

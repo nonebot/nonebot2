@@ -188,6 +188,7 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
     async def test_group_topic_reply_sends_independent_onebot_messages(self) -> None:
         event = GroupMessageEvent.model_construct(
             self_id=123, user_id=555, group_id=20, message_id=10, time=int(time()),
+            message=Message("这题怎么解决"), original_message=Message("这题怎么解决"),
         )
         bot = Bot(Mock(), "123")
         send = AsyncMock()
@@ -271,7 +272,9 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
             patch.object(agent, "load_history", history),
             patch.object(agent, "load_personality", personality),
             patch.object(agent, "_format_context_message", side_effect=lambda _, text: text),
-            patch.object(agent, "_recent_group_replies", {(123, 20, 555): monotonic() + 10}),
+            patch.object(agent, "_recent_group_replies", {
+                (123, 20, 555): agent._RecentGroupReply(monotonic() + 10),
+            }),
         ):
             self.assertIsNone(await agent._choose_group_topic_reply([elsewhere]))
             history.assert_not_awaited()
@@ -300,7 +303,9 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
             patch.object(agent, "_group_topics", {}),
             patch.object(agent, "_group_topic_cooldowns", {key}),
             patch.object(agent, "_group_intent_cooldowns", set()),
-            patch.object(agent, "_recent_group_replies", {(123, 20, 555): monotonic() + 10}),
+            patch.object(agent, "_recent_group_replies", {
+                (123, 20, 555): agent._RecentGroupReply(monotonic() + 10),
+            }),
             patch.object(agent, "_run_group_topic", run),
         ):
             await agent._handle_group_topic(bot, event.model_copy(update={"user_id": 777}), {}, key)
@@ -355,6 +360,7 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         ]
         event = GroupMessageEvent.model_construct(
             self_id=123, user_id=555, group_id=20, message_id=10, time=int(time()),
+            message=Message("终于忙完啦"), original_message=Message("终于忙完啦"),
         )
         bot = Bot(Mock(), "123")
         send = AsyncMock()
@@ -475,7 +481,7 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
 
         collect.assert_not_awaited()
         generate.assert_awaited_once_with(
-            bot, event, [event], mode="text", must_reply=True,
+            bot, event, [event], mode="text", must_reply=True, group_turn=None,
         )
         bot.send.assert_awaited_once()
         self.assertEqual(
@@ -485,12 +491,14 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
     async def test_urgent_call_bypasses_the_conversation_queue_and_model(self) -> None:
         group = GroupMessageEvent.model_construct(
             self_id=123, user_id=555, group_id=20, message_id=10, time=0,
+            message=Message("快来快来"), original_message=Message("快来快来"),
         )
         private = PrivateMessageEvent.model_construct(self_id=123, user_id=555)
         state = {agent.URGENT_CALL_KEY: True, agent.FOCUS_WINDOW_KEY: True}
         with (
             patch.object(agent, "_generate_reply", new_callable=AsyncMock) as draft,
             patch.object(agent, "should_quote_group_reply", return_value=True),
+            patch.object(agent, "_reply_slot") as slot,
         ):
             for event in (group, private):
                 bot = Mock(send=AsyncMock())
@@ -504,6 +512,129 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
                     {"at_sender": True} if event is group else {},
                 )
         draft.assert_not_awaited()
+        slot.assert_not_called()
+
+    async def test_model_decides_whether_same_speaker_is_continuing(self) -> None:
+        def event(
+            number: int, text: str, *, mention: int | None = None,
+        ) -> GroupMessageEvent:
+            message = Message(text)
+            original = MessageSegment.at(mention) + message if mention else message
+            return GroupMessageEvent.model_construct(
+                self_id=123, user_id=555, group_id=20, message_id=number,
+                time=int(time()), message=message, original_message=original,
+            )
+
+        bot = Mock(send=AsyncMock())
+        answer = AsyncMock(side_effect=[
+            ("<CONTINUE>\n你好呀，我在呢", [], None),
+            ("<CONTINUE>\n我在整理资料助手", [], None),
+            ("<CONTINUE>\n一个能给出处的问答助手", [], None),
+            ("<CONTINUE>\n可以，你想先问谁", [], None),
+            ("<NO_REPLY>", [], None),
+            ("行，我知道了", [], None),
+        ])
+        optional = AsyncMock()
+        with (
+            patch.object(agent.chat, "finish", new=AsyncMock()),
+            patch.object(agent, "_recent_group_replies", {}),
+            patch.object(agent, "client", Mock()),
+            patch.object(agent, "_answer", answer),
+            patch.object(agent, "load_history", AsyncMock(return_value=[])),
+            patch.object(
+                agent, "load_personality", AsyncMock(return_value=Mock(hints=tuple)),
+            ),
+            patch.object(
+                agent, "_format_context_message", side_effect=lambda _, text: text,
+            ),
+            patch.object(agent, "_choose_reply_mode", return_value="text"),
+            patch.object(agent, "_handle_group_topic", optional),
+            patch.object(agent.config, "group_proactive_reply_enabled", new=False),
+        ):
+            await agent.handle_chat(bot, event(1, "", mention=123), {})
+            bot.send.assert_awaited_once()
+            self.assertTrue(bot.send.await_args.kwargs["at_sender"])
+            start = monotonic()
+            with patch.object(agent, "monotonic", return_value=start + 45):
+                for number, text in enumerate((
+                    "你好", "你在做什么，回复这么慢", "什么项目", "你去艾特一下其他人",
+                    "大家一会儿几点集合",
+                    "我去给各位发个通知",
+                ), start=2):
+                    followup = event(number, text)
+                    self.assertTrue(agent._should_answer(followup))
+                    await agent.handle_chat(bot, followup, {})
+            other = event(8, "请算 2 加 3", mention=777)
+            await agent.close_previous_group_turn(other)
+            self.assertFalse(agent._should_answer(other))
+            self.assertFalse(agent._should_answer(event(9, "你觉得呢")))
+
+        self.assertEqual(
+            [call.args[1].extract_plain_text() for call in bot.send.await_args_list],
+            [
+                "在呢，咋啦", "你好呀，我在呢", "我在整理资料助手",
+                "一个能给出处的问答助手", "可以，你想先问谁",
+            ],
+        )
+        self.assertEqual(answer.await_count, 6)
+        first_prompt = answer.await_args_list[0].args[1][-1]["content"]
+        self.assertIn("在呢，咋啦", first_prompt)
+        self.assertTrue(first_prompt.endswith("你好"))
+        optional.assert_not_awaited()
+
+    def test_group_continuation_uses_the_same_group_and_same_speaker(self) -> None:
+        message = Message("你在做什么")
+        event = GroupMessageEvent.model_construct(
+            self_id=123, user_id=555, group_id=20, message_id=10,
+            message=message, original_message=message,
+        )
+        now = monotonic()
+        with (
+            patch.object(agent, "_recent_group_replies", {
+                (123, 20, 555): agent._RecentGroupReply(now + 10),
+            }),
+            patch.object(agent, "monotonic", return_value=now) as clock,
+        ):
+            self.assertTrue(agent._can_continue_group_turn(event))
+            for change in ({"group_id": 21}, {"user_id": 777}):
+                other = event.model_copy(update=change)
+                self.assertFalse(agent._can_continue_group_turn(other))
+            clock.return_value = now + 11
+            self.assertFalse(agent._can_continue_group_turn(event))
+
+    async def test_ordinary_mention_must_reply_only_outside_focus(self) -> None:
+        message = Message("今天是星期几？")
+        event = GroupMessageEvent.model_construct(
+            self_id=123, user_id=555, group_id=20, message_id=10, time=int(time()),
+            message=message, original_message=MessageSegment.at(123) + message,
+        )
+        bot = Mock(send=AsyncMock())
+        reply = AsyncMock(side_effect=[("<NO_REPLY>", [], None), TimeoutError])
+        with (
+            patch.object(agent.chat, "finish", new=AsyncMock()),
+            patch.object(agent, "_recent_group_replies", {}),
+            patch.object(agent, "client", Mock()),
+            patch.object(agent, "_reply_to_messages", reply),
+        ):
+            await agent.handle_chat(bot, event, {agent.FOCUS_WINDOW_KEY: True})
+            reply.assert_not_awaited()
+            bot.send.assert_not_awaited()
+
+            await agent.handle_chat(bot, event, {})
+            self.assertTrue(reply.await_args.kwargs["must_reply"])
+            sent_text = "".join(
+                call.args[1].extract_plain_text() for call in bot.send.await_args_list
+            )
+            self.assertEqual(
+                sent_text.replace("，", ""), agent._CHAT_UNAVAILABLE.replace("，", ""),
+            )
+
+            await agent.handle_chat(bot, event, {})
+            self.assertEqual(
+                bot.send.await_args.args[1].extract_plain_text(),
+                agent._GROUP_REPLY_TIMEOUT_ACK,
+            )
+            self.assertTrue(bot.send.await_args.kwargs["at_sender"])
 
     async def test_a_sticker_selected_by_the_model_can_be_the_entire_reply(self) -> None:
         message = Message("很好笑哈哈")
@@ -524,6 +655,7 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
     async def test_proactive_group_reply_can_send_the_selected_sticker(self) -> None:
         event = GroupMessageEvent.model_construct(
             self_id=123, user_id=555, group_id=20, message_id=10, time=int(time()),
+            message=Message("我刚做了个项目"), original_message=Message("我刚做了个项目"),
         )
         bot = Bot(Mock(), "123")
         send = AsyncMock()
@@ -627,7 +759,7 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
                     await agent._reply_directly(bot, [event], {}, "private:10")
 
                 generate.assert_awaited_once_with(
-                    bot, event, [event], mode=mode, must_reply=False,
+                    bot, event, [event], mode=mode, must_reply=False, group_turn=None,
                 )
                 bot.send.assert_awaited_once()
                 self.assertEqual(list(bot.send.await_args.args[1]), expected)

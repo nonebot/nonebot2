@@ -317,38 +317,49 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
         matcher.stop_propagation.assert_not_called()
         matcher.finish.assert_not_awaited()
 
-    async def test_only_admin_can_summon_in_private_or_by_mentioning_xiaoli(
-        self,
-    ) -> None:
+    async def test_only_admin_can_use_the_urgent_call_during_focus(self) -> None:
+        call = Message("快来快来！")
         private = PrivateMessageEvent.model_construct(
-            self_id=1001, user_id=551, sub_type="friend", message=Message("/快来"),
+            self_id=1001, user_id=551, sub_type="friend", message=call,
         )
         group = GroupMessageEvent.model_construct(
-            self_id=1001, user_id=551, message=Message("快来！"),
-            original_message=MessageSegment.at(1001) + Message(" 快来！"),
+            self_id=1001, user_id=551, message=call, original_message=call,
         )
+        old_call = Message("快来！")
         with (
-            patch.object(appointments.config, "muse_auto_life_enabled", new=False),
+            patch.object(appointments.config, "muse_auto_life_enabled", new=True),
+            patch.object(appointments, "busy_focus_end", return_value=Mock()),
             patch.object(
-                appointments, "is_admin_private", side_effect=lambda e: e is private,
+                appointments, "is_admin_private",
+                side_effect=lambda e: e.user_id == private.user_id,
             ),
             patch.object(
                 appointments, "is_admin_message",
                 side_effect=lambda e: e.user_id == private.user_id,
             ),
         ):
-            for event in (private, group):
+            for event in (
+                private, group,
+                private.model_copy(update={"message": Message("/快来")}),
+                group.model_copy(update={
+                    "message": old_call,
+                    "original_message": MessageSegment.at(1001) + old_call,
+                }),
+            ):
                 state = {}
                 await appointments.mark_chat_availability(event, state)
                 self.assertEqual(state, {appointments.URGENT_CALL_KEY: True})
             for event in (
                 private.model_copy(update={"user_id": 552}),
                 group.model_copy(update={"user_id": 552}),
-                group.model_copy(update={"original_message": group.message}),
+                group.model_copy(update={
+                    "message": old_call, "original_message": old_call,
+                }),
+                group.model_copy(update={"original_message": MessageSegment.at(552) + call}),
             ):
                 state = {}
                 await appointments.mark_chat_availability(event, state)
-                self.assertEqual(state, {})
+                self.assertEqual(state, {appointments.FOCUS_WINDOW_KEY: True})
 
     def test_appointment_matcher_allows_unhandled_messages_to_reach_chat(self) -> None:
         scheduler = SimpleNamespace(scheduler=Mock())

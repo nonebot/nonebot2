@@ -21,6 +21,7 @@ from nonebot.adapters.onebot.v11 import (
 )
 from nonebot.adapters.onebot.v11.exception import ActionFailed
 from nonebot.compat import model_dump
+from nonebot.message import event_preprocessor
 from nonebot.typing import T_State
 from openai import APIError, AsyncOpenAI
 from openai.types.chat import ChatCompletionMessageParam
@@ -39,6 +40,7 @@ from .group_reply import (
     group_call_only,
     group_message_audience,
     group_message_text,
+    mentions_bot,
     parse_topic_reply,
     reply_segments,
     resolve_mention,
@@ -88,6 +90,14 @@ from .voice import (
 )
 from .voice import config as voice_config
 
+
+@dataclass(frozen=True)
+class _RecentGroupReply:
+    expires: float
+    incoming: str = ""
+    reply: str = ""
+
+
 config = get_plugin_config(Config)
 client = (
     AsyncOpenAI(api_key=config.chat_api_key, base_url=config.chat_base_url)
@@ -106,9 +116,10 @@ _group_requests: dict[str, int] = {}
 _group_topics: dict[str, GroupTopic] = {}
 _group_topic_cooldowns: set[str] = set()
 _group_intent_cooldowns: set[str] = set()
-_recent_group_replies: dict[tuple[int, int, int], float] = {}
+_recent_group_replies: dict[tuple[int, int, int], _RecentGroupReply] = {}
 _QUIET_WINDOW = 0.8
 _NO_REPLY = "<NO_REPLY>"
+_CONTINUE_GROUP_TURN = "<CONTINUE>"
 _VOICE_REPLY_PREFIX = "<VOICE_REPLY>"
 _TEXT_BURST_PREFIX = "<QQ_SPLIT>"
 _ASK_CALLER_PREFIX = "<ASK_CALLER>"
@@ -136,9 +147,11 @@ _SENTENCE_BREAK = re.compile(
 _OPTIONAL_GROUP_REPLY_SECONDS = 8.0
 _TOPIC_RECHECK_MESSAGES = 6
 _GROUP_INTENT_PAUSE_SECONDS = 4.0
-_GROUP_FOLLOWUP_SECONDS = 30.0
+_GROUP_FOLLOWUP_SECONDS = 120.0
+_GROUP_TURN_CHARACTERS = 240
 _CHAT_UNAVAILABLE = "聊天暂时出了点问题，等会儿再试试"
 _ADMIN_BUSY_ACK = "我在呢，刚看到"
+_GROUP_REPLY_TIMEOUT_ACK = "我在呢，这条没来得及回"
 _ADMIN_REPLY_TIMEOUT = 8.0
 _ReplyMode = Literal["text", "sticker", "auto_voice", "voice"]
 
@@ -147,7 +160,9 @@ def _should_answer(event: MessageEvent) -> bool:
     if isinstance(event, PrivateMessageEvent):
         return True
     return isinstance(event, GroupMessageEvent) and (
-        config.group_proactive_reply_enabled or _is_directed_group_message(event)
+        config.group_proactive_reply_enabled
+        or _is_directed_group_message(event)
+        or _can_continue_group_turn(event)
     )
 
 
@@ -161,21 +176,48 @@ def _group_audience(event: GroupMessageEvent) -> GroupAudience:
     return group_message_audience(event, named_targets=targets)
 
 
+def _recent_group_reply(event: GroupMessageEvent) -> _RecentGroupReply | None:
+    key = (event.self_id, event.group_id, event.user_id)
+    previous = _recent_group_replies.get(key)
+    return previous if previous is not None and previous.expires > monotonic() else None
+
+
 def _can_follow_up(event: GroupMessageEvent) -> bool:
-    key = (event.self_id, event.group_id, event.user_id)
-    return _recent_group_replies.get(key, 0) > monotonic()
+    return _recent_group_reply(event) is not None
 
 
-def _remember_group_recipient(event: GroupMessageEvent) -> None:
+def _can_continue_group_turn(event: GroupMessageEvent) -> bool:
+    return _can_follow_up(event) and _group_audience(event) in {"open", "noise"}
+
+
+def _remember_group_recipient(event: GroupMessageEvent, reply: str) -> None:
+    if event.anonymous:
+        return
     key = (event.self_id, event.group_id, event.user_id)
-    expires = monotonic() + _GROUP_FOLLOWUP_SECONDS
-    _recent_group_replies[key] = expires
+    previous = _RecentGroupReply(
+        expires=monotonic() + _GROUP_FOLLOWUP_SECONDS,
+        incoming=event.get_plaintext()[:_GROUP_TURN_CHARACTERS],
+        reply=reply[:_GROUP_TURN_CHARACTERS],
+    )
+    _recent_group_replies[key] = previous
 
     def expire() -> None:
-        if _recent_group_replies.get(key) == expires:
+        if _recent_group_replies.get(key) is previous:
             _recent_group_replies.pop(key, None)
 
     asyncio.get_running_loop().call_later(_GROUP_FOLLOWUP_SECONDS, expire)
+
+
+@event_preprocessor
+async def close_previous_group_turn(event: GroupMessageEvent) -> None:
+    if _recent_group_reply(event) is None or _group_audience(event) != "other":
+        return
+    if any(
+        segment.type == "at" and segment.data.get("qq") == "all"
+        for segment in event.original_message
+    ):
+        return
+    _recent_group_replies.pop((event.self_id, event.group_id, event.user_id), None)
 
 
 def _remaining(deadline: float) -> float:
@@ -434,6 +476,7 @@ async def _reply_to_messages(
     *,
     mode: _ReplyMode,
     must_reply: bool,
+    group_turn: _RecentGroupReply | None = None,
 ) -> tuple[str | None, list[int], MessageSegment | None]:
     history, image_text, vision = await asyncio.gather(
         load_history(
@@ -535,13 +578,27 @@ async def _reply_to_messages(
         )
     if isinstance(event, GroupMessageEvent):
         target = "本条消息的匿名发送者" if event.anonymous else f"QQ {event.user_id}"
-        prompt += (
-            f"\n\n本条群消息的发送者是{target}。"
-            "这条消息是在和你交流，请回复这条消息。"
-            "对方只是喊你或确认你在不在，而且上下文里没有具体要问的事时，"
-            f"输出 {_ASK_CALLER_PREFIX} 加一句简短的追问，程序会 @ 喊你的人。"
-            "有明确问题时直接回答。"
-        )
+        prompt += f"\n\n本条群消息的发送者是{target}。"
+        if group_turn is not None:
+            prompt += (
+                "\n当前任务是判断群友有没有在继续和你聊，然后决定是否发言。"
+                "判断的是最新一句。上一轮对话是线索，不能证明对方每句话都对你说。"
+                "你刚应声之后紧接着的寒暄、承接上一轮的追问或回应，即使省略称呼也能接。"
+                "转向别人、面向全群的通知、没有指向你的新话题，都不属于续聊。"
+                f"只有确认对方在和你续聊，且适合回答时，首行写 {_CONTINUE_GROUP_TURN}，"
+                f"换行写准备发的话。其他情况只写 {_NO_REPLY}，也别调用工具。"
+            )
+        else:
+            prompt += (
+                "这条消息是在和你交流，请回复这条消息。"
+                "对方只是喊你或确认你在不在，而且上下文里没有具体要问的事时，"
+                f"输出 {_ASK_CALLER_PREFIX} 加一句简短的追问，程序会 @ 喊你的人。"
+                "有明确问题时直接回答。"
+            )
+        if previous := group_turn or _recent_group_reply(event):
+            prior = {"对方说": previous.incoming, "你回复": previous.reply}
+            turn_context = json.dumps(prior, ensure_ascii=False)
+            lines.insert(0, f"[与该发送者的上一轮对话资料] {turn_context}")
         prompt += (
             f"需要实际 @ 当前群的其他成员时，用 {MENTION_TOOL_NAME} 选择。"
             "工具选中的成员会附在回复前，正文无需重复写 @。"
@@ -569,16 +626,24 @@ async def _generate_reply(
     deadline: float | None,
     mode: _ReplyMode,
     must_reply: bool = False,
+    group_turn: _RecentGroupReply | None = None,
 ) -> tuple[str, list[int], bool, MessageSegment | None] | None:
     event = batch[-1]
-    allow_silence = not must_reply and _can_ignore_sticker_batch(batch)
-    fallback = _ADMIN_BUSY_ACK if must_reply else _CHAT_UNAVAILABLE
+    allow_silence = not must_reply and (
+        group_turn is not None or _can_ignore_sticker_batch(batch)
+    )
+    fallback = (
+        _ADMIN_BUSY_ACK
+        if must_reply and isinstance(event, PrivateMessageEvent)
+        else _CHAT_UNAVAILABLE
+    )
     unavailable = None if allow_silence else (fallback, [], False, None)
     if client is None:
         return unavailable
     speak = mode == "voice"
     if (
         isinstance(event, GroupMessageEvent)
+        and group_turn is None
         and voice_segment(event) is None
         and not event.get_plaintext().strip()
         and not attached_images(event)
@@ -592,7 +657,10 @@ async def _generate_reply(
         if deadline is not None:
             timeout = _remaining(deadline)
         text, mentions, sticker = await asyncio.wait_for(
-            _reply_to_messages(bot, event, batch, mode=mode, must_reply=must_reply),
+            _reply_to_messages(
+                bot, event, batch, mode=mode, must_reply=must_reply,
+                group_turn=group_turn,
+            ),
             timeout=timeout,
         )
     except VoiceNotUnderstoodError:
@@ -605,6 +673,11 @@ async def _generate_reply(
         logger.exception("聊天或记忆检索失败")
     else:
         text = (text or "").strip()
+        if group_turn is not None:
+            decision, _, content = text.partition("\n")
+            if decision.rstrip() != _CONTINUE_GROUP_TURN:
+                return None
+            text = content.strip()
         speak = speak or (auto_voice and text.startswith(_VOICE_REPLY_PREFIX))
         text = text.removeprefix(_VOICE_REPLY_PREFIX).strip()
         if is_voice_capability_denial(text) and is_voice_invitation(
@@ -729,7 +802,7 @@ async def _send_reply(
             if not delivered:
                 break
             if not sent and isinstance(event, GroupMessageEvent):
-                _remember_group_recipient(event)
+                _remember_group_recipient(event, message.extract_plain_text())
             sent = True
             if is_voice:
                 break
@@ -948,12 +1021,13 @@ async def _ask_group_caller(
         bot, event, Message(MessageSegment.text(text)),
         at_sender=event.anonymous is None, **options,
     ):
-        _remember_group_recipient(event)
+        _remember_group_recipient(event, text)
 
 
 async def _reply_directly(
     bot: Bot, batch: Sequence[MessageEvent], state: T_State, key: str,
     *, deadline: float | None = None,
+    group_turn: _RecentGroupReply | None = None,
 ) -> None:
     latest = batch[-1]
     voice_input = any(voice_segment(item) is not None for item in batch)
@@ -973,10 +1047,16 @@ async def _reply_directly(
                 stage = "发送"
                 await _ask_group_caller(bot, latest, _CALLER_QUESTION, deadline)
                 return
+            if group_turn is not None and isinstance(latest, GroupMessageEvent):
+                group_turn = _recent_group_reply(latest)
+                if group_turn is None:
+                    return
             stage = "生成"
+            must_reply = (isinstance(latest, GroupMessageEvent) and group_turn is None)
             draft = await _generate_reply(
                 bot, batch, deadline=deadline, mode=mode,
-                must_reply=bool(state.get(ADMIN_BUSY_REPLY_KEY)),
+                must_reply=must_reply or bool(state.get(ADMIN_BUSY_REPLY_KEY)),
+                group_turn=group_turn,
             )
             if draft is None:
                 return
@@ -1001,6 +1081,8 @@ async def _reply_directly(
         if deadline is None:
             raise
         logger.info("群聊消息 {} 在{}阶段超过回复时限", latest.message_id, stage)
+        if isinstance(latest, GroupMessageEvent) and mentions_bot(latest):
+            await _ask_group_caller(bot, latest, _GROUP_REPLY_TIMEOUT_ACK, None)
 
 
 @urgent_call.handle()
@@ -1031,18 +1113,24 @@ async def handle_chat(bot: Bot, event: MessageEvent, state: T_State) -> None:
             await _reply_directly(bot, batch, state, key)
             await chat.finish()
         return
-    if not isinstance(event, GroupMessageEvent):
+    if not isinstance(event, GroupMessageEvent) or state.get(FOCUS_WINDOW_KEY):
         return
 
     key = f"{event.self_id}:group:{event.group_id}"
-    if not _is_directed_group_message(event):
-        if config.group_proactive_reply_enabled and not state.get(FOCUS_WINDOW_KEY):
+    directed = _is_directed_group_message(event)
+    group_turn = None
+    if not directed and _can_continue_group_turn(event):
+        group_turn = _recent_group_reply(event)
+    if not directed and group_turn is None:
+        if config.group_proactive_reply_enabled:
             await _handle_group_topic(bot, event, state, key)
         return
     deadline = _group_deadline(event, config.group_reply_timeout_seconds)
-    if not _remaining(deadline):
+    if not _remaining(deadline) and not mentions_bot(event):
         logger.debug("群聊消息 {} 已过期，跳过回复", event.message_id)
         return
     with _group_request(key):
-        await _reply_directly(bot, [event], state, key, deadline=deadline)
+        await _reply_directly(
+            bot, [event], state, key, deadline=deadline, group_turn=group_turn,
+        )
     await chat.finish()
