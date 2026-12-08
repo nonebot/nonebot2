@@ -1,10 +1,11 @@
 """Exercise the voice APIs with a simulated OneBot and HTTP transport."""
 
+import importlib
 import json
+import sys
 from base64 import b64encode
-from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-from types import SimpleNamespace
+from types import ModuleType, SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
 from uuid import UUID
@@ -14,12 +15,14 @@ from nonebot.adapters.onebot.v11 import MessageSegment, PrivateMessageEvent
 from openai import AsyncOpenAI
 from pydantic import SecretStr
 
-SOURCE = Path(__file__).resolve().parents[1] / "awesome_bot/plugins/ai_agent/voice.py"
-SPEC = spec_from_file_location("_voice_test_subject", SOURCE)
-assert SPEC is not None and SPEC.loader is not None
-voice = module_from_spec(SPEC)
+PACKAGE = "_voice_test_subject"
+modules = ModuleType(PACKAGE)
+modules.__path__ = [
+    str(Path(__file__).resolve().parents[1] / "awesome_bot/plugins/ai_agent")
+]
+sys.modules[PACKAGE] = modules
 with patch("nonebot.get_plugin_config", side_effect=lambda model: model()):
-    SPEC.loader.exec_module(voice)
+    voice = importlib.import_module(f"{PACKAGE}.voice")
 
 
 class VoiceTests(IsolatedAsyncioTestCase):
@@ -146,6 +149,61 @@ class VoiceTests(IsolatedAsyncioTestCase):
             patch.object(voice.httpx, "AsyncClient", return_value=client),
         ):
             self.assertIsNone(await voice.synthesize_voice("你好"))
+
+    async def test_minimax_transcribes_and_synthesizes_with_one_key(self) -> None:
+        audio = b"ID3-qq-audio"
+        config = voice.VoiceConfig(
+            minimax_enabled=True,
+            minimax_api_key=SecretStr("test-minimax"),
+            voice_stt_api_key=SecretStr("unused-stt"),
+            voice_tts_api_key=SecretStr("unused-tts"),
+        )
+
+        async def route(request: httpx.Request) -> httpx.Response:
+            self.assertEqual(request.url.host, "api.minimax.cn")
+            self.assertEqual(request.headers["authorization"], "Bearer test-minimax")
+            body = await request.aread()
+            if request.url.path == "/v1/speech_to_text":
+                self.assertIn(audio, body)
+                self.assertIn(b"asr-1.0", body)
+                return httpx.Response(200, json={"text": "你好"})
+            self.assertEqual(request.url.path, "/v1/t2a_v2")
+            payload = json.loads(body)
+            self.assertEqual(payload["model"], "speech-2.8-turbo")
+            self.assertEqual(
+                payload["voice_setting"]["voice_id"], config.minimax_tts_voice
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "base_resp": {"status_code": 0},
+                    "data": {"audio": audio.hex()},
+                },
+            )
+
+        client = httpx.AsyncClient
+        bot = SimpleNamespace(
+            get_record=AsyncMock(return_value={"base64": b64encode(audio).decode()}),
+        )
+        event = PrivateMessageEvent.model_construct(message_id=17)
+        with (
+            patch.object(voice, "config", config),
+            patch.object(
+                voice.httpx,
+                "AsyncClient",
+                side_effect=lambda **kwargs: client(
+                    transport=httpx.MockTransport(route),
+                    **kwargs,
+                ),
+            ),
+        ):
+            transcript = await voice.transcribe_voice(
+                bot, event, MessageSegment.record("id")
+            )
+            speech = await voice.synthesize_voice("你好")
+
+        self.assertEqual(transcript, "你好")
+        self.assertEqual(speech, MessageSegment.record(audio))
 
     async def test_empty_tts_key_and_expired_budget_skip_synthesis(self) -> None:
         with patch.object(voice, "AsyncOpenAI") as client:

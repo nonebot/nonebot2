@@ -35,6 +35,7 @@ from .group_reply import (
 from .image_ocr import attached_images, collect_image_text
 from .long_term import queue_private_messages
 from .memory import format_user_message, load_history
+from .minimax import reasoning_options
 from .persona_memory import PERSONA_TOOL_NAMES, PERSONA_TOOLS, use_persona_memory
 from .persona_memory import config as persona_config
 from .prompts import build_system_prompt
@@ -60,8 +61,13 @@ from .voice import (
 from .voice import config as voice_config
 
 config = get_plugin_config(Config)
-client = AsyncOpenAI(api_key=config.chat_api_key, base_url=config.chat_base_url)
-install_life_schedule(client, config.chat_model)
+client = (
+    AsyncOpenAI(api_key=config.chat_api_key, base_url=config.chat_base_url)
+    if config.chat_api_key
+    else None
+)
+if client is not None:
+    install_life_schedule(client, config.chat_model)
 # 同一群或私聊串行回答，成功发送及保存后，下个问题才能继续读取历史。
 _conversation_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 _group_requests: dict[str, int] = {}
@@ -174,6 +180,8 @@ async def _answer(
     *,
     allow_sticker: bool,
 ) -> tuple[str | None, list[int], MessageSegment | None]:
+    if client is None:
+        return None, [], None
     persona_enabled = bool(persona_config.muse_api_token)
     tools = list(TOOLS)
     if persona_enabled:
@@ -197,6 +205,7 @@ async def _answer(
             messages=messages,
             tools=tools,
             tool_choice=tool_choice,
+            extra_body=reasoning_options(config.chat_model),
         )
         reply = response.choices[0].message
         if not reply.tool_calls or tool_choice == "none":
@@ -351,6 +360,8 @@ async def _generate_reply(
     deadline: float | None,
     allow_sticker: bool,
 ) -> tuple[str | None, list[int], bool, MessageSegment | None]:
+    if client is None:
+        return (_CHAT_UNAVAILABLE if must_reply else None), [], False, None
     if (
         isinstance(event, GroupMessageEvent)
         and voice_segment(event) is None

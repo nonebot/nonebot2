@@ -60,13 +60,26 @@ xvfb-run -a "$HOME/Napcat/opt/QQ/qq" --no-sandbox
 
 群消息里 @ 小黎会进入回复队列。群聊回复默认从 OneBot 事件时间起计 **12 秒**，普通群消息的接话最多等 **5 秒**。排队或生成超过时限就结束这轮。发送前如果原消息仍是群里最新收到的消息，她会直接回复。如果群里已经收到更新的消息，她会引用原消息。只 @ 她也会回应。小黎可以按 QQ 号或群名片在当前群中确认并 @ 成员，例如告诉她「@小黎，帮我 @张三 说会议改到三点」。私聊直接发消息即可。群消息仍会记录下来，供她回答群聊问题时参考。
 
+## MiniMax 聊天和媒体
+
+在 `.env` 填写 `MINIMAX_API_KEY`，然后在 `awesome-bot` 目录重启 `nb run`。默认连接中国站 `https://api.minimax.cn`，国际站账号将 `MINIMAX_BASE_URL` 改为 `https://api.minimax.io`。账单和可用模型取决于密钥所属账号的套餐或余额。[MiniMax 官方接入说明](https://platform.minimax.cn/docs/guides/quickstart-preparation)
+
+| 功能 | 默认模型 | QQ 用法 |
+| --- | --- | --- |
+| 聊天、记忆提炼、看图和表情包 | `MiniMax-M3.1-Flash` | 发送消息或图片 |
+| 语音转文字 | `asr-1.0` | 发送 QQ 语音 |
+| 语音合成 | `speech-2.8-turbo` | `/语音 讲个短故事` |
+| 生成图片 | `MiniMax-H3-Image` | `/生图 一只坐在窗边的橘猫` |
+| 生成视频 | `MiniMax-H3` | `/视频 镜头缓缓推向海边日出` |
+
+生图和视频在私聊用指令触发，允许的账号由 `MINIMAX_MEDIA_ALLOWED_USERS` 或 `SUPERUSERS` 设置。每次生成一张图或一段 5 秒的 768P 视频。视频会先返回任务号，完成后发送到当前私聊。也可用 `/视频状态 任务号` 查询。
+
 ## QQ 语音
 
 在私聊里直接发 QQ 语音即可。群里 @ 小黎或用语音回复她的消息，会进入回复队列。普通群语音也适用群聊的接话规则。
 
-- **听语音**。`.env` 默认使用 `VOICE_STT_PROVIDER=napcat`，通过 NapCat 的 `fetch_ptt_text` 识别。需要单独的识别服务时，改成 `openai`，填写 `VOICE_STT_BASE_URL`、`VOICE_STT_API_KEY` 和 `VOICE_STT_MODEL`。录音会发送到你指定的识别服务。
-- **发语音**。填写 `VOICE_TTS_API_KEY`、`VOICE_TTS_BASE_URL`、`VOICE_TTS_MODEL` 和 `VOICE_TTS_VOICE`。支持 OpenAI 兼容的 `/audio/speech` 和豆包语音原生接口。NapCat 会把合成的 MP3 发送为 QQ 语音条。
-- **豆包语音**。将 `VOICE_TTS_BASE_URL` 设为 `https://openspeech.bytedance.com/api/v3/tts/unidirectional`，`VOICE_TTS_MODEL` 填对应音色的资源 ID（如 `seed-tts-2.0`），`VOICE_TTS_VOICE` 填音色 ID。遇到 HTTP 401 时，检查 `VOICE_TTS_API_KEY` 是否来自豆包语音控制台且处于启用状态。[豆包语音 API Key 管理](https://console.volcengine.com/speech/new/setting/apikeys)
+- **听语音**。NapCat 取得录音后，由 MiniMax 进行转写。
+- **发语音**。MiniMax 合成 MP3，再由 NapCat 发出 QQ 语音条。`MINIMAX_TTS_VOICE` 默认使用「温暖少女」。[MiniMax 系统音色列表](https://platform.minimax.cn/docs/faq/system-voice-id)
 - **选择怎样回复**。`VOICE_REPLY_MODE=voice_input` 默认只对语音消息使用语音回复。`always` 尽量都用语音，`command` 只响应 `/语音`。任何模式下都可以发 `/语音 你今天怎么样` 主动要求语音。合成不可用或群聊剩余时间不足时，小黎会使用文字回复。
 
 可将语音配置从 `.env.example` 复制到 `.env`，修改后重启 `nb run`。语音转写用于当前回复，聊天记录保留 QQ 原始语音消息段。
@@ -83,7 +96,7 @@ xvfb-run -a "$HOME/Napcat/opt/QQ/qq" --no-sandbox
 
 将自己的图片放在 `awesome-bot/data/stickers/`，例如 `庆祝.gif`。文件名不含扩展名的部分就是可选择的名称。支持 PNG、GIF、JPEG 和 WebP，单个文件最多 3 MiB。
 
-收到表情时，机器人先读取 QQ 表情 ID 和 NapCat 提供的表情包名称。配置 `STICKER_VISION_MODEL` 后，正在回复的一轮可把一张未知图片送给指定的 OpenAI 兼容视觉模型理解，GIF 读取首帧。如果另填 `STICKER_VISION_BASE_URL`，同时填写该服务的 `STICKER_VISION_API_KEY`。识别超时或暂不可用时只使用已知标签。
+收到表情时，机器人先读取 QQ 表情 ID 和 NapCat 提供的表情包名称。正在回复的一轮可以用 MiniMax 理解一张未知图片，GIF 读取首帧。识别超时或暂不可用时使用已有标签。
 
 ## QQ 中使用 Muse-Autoskill
 

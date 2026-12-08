@@ -12,7 +12,9 @@ from nonebot import get_plugin_config, logger
 from nonebot.adapters.onebot.v11 import Bot, MessageSegment
 from nonebot.adapters.onebot.v11.exception import OneBotV11AdapterException
 from openai import APIError, AsyncOpenAI
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import Field, SecretStr
+
+from .minimax import MiniMaxConfig, reasoning_options
 
 _MAX_BYTES = 3 * 1024 * 1024
 _FILE_ID = re.compile(r"[A-Za-z0-9_.+=-]{1,512}")
@@ -21,7 +23,7 @@ _CACHE_SIZE = 128
 _descriptions: OrderedDict[bytes, str] = OrderedDict()
 
 
-class StickerVisionConfig(BaseModel):
+class StickerVisionConfig(MiniMaxConfig):
     sticker_vision_model: str = ""
     sticker_vision_base_url: str = ""
     sticker_vision_api_key: SecretStr = SecretStr("")
@@ -137,12 +139,17 @@ async def _describe(bot: Bot, segment: MessageSegment, base_url: str, api_key: s
         return _descriptions[key]
     if not (url := _image_url(data)):
         return None
+    model = (
+        config.minimax_chat_model if config.minimax_enabled else config.sticker_vision_model
+    )
+    reasoning = reasoning_options(model)
+    limits = {"max_completion_tokens": 512} if reasoning else {"max_tokens": 120}
     async with AsyncOpenAI(
         base_url=base_url, api_key=api_key, timeout=config.sticker_vision_timeout_seconds,
         max_retries=0,
     ) as client:
         response = await client.chat.completions.create(
-            model=config.sticker_vision_model,
+            model=model,
             messages=[{
                 "role": "user",
                 "content": [
@@ -156,7 +163,8 @@ async def _describe(bot: Bot, segment: MessageSegment, base_url: str, api_key: s
                     {"type": "image_url", "image_url": {"url": url}},
                 ],
             }],
-            max_tokens=120,
+            extra_body=reasoning,
+            **limits,
         )
     content = response.choices[0].message.content if response.choices else None
     if not content or not (description := " ".join(content.split())[:100]):
@@ -170,12 +178,16 @@ async def _describe(bot: Bot, segment: MessageSegment, base_url: str, api_key: s
 async def describe_sticker(
     bot: Bot, segment: MessageSegment, *, chat_base_url: str, chat_api_key: str,
 ) -> str | None:
-    if not config.sticker_vision_model:
+    if config.minimax_enabled:
+        base_url = f"{config.minimax_base_url}/v1"
+        key = config.minimax_api_key.get_secret_value()
+    elif config.sticker_vision_model:
+        base_url = config.sticker_vision_base_url or chat_base_url
+        key = config.sticker_vision_api_key.get_secret_value()
+        if not config.sticker_vision_base_url:
+            key = key or chat_api_key
+    else:
         return None
-    base_url = config.sticker_vision_base_url or chat_base_url
-    key = config.sticker_vision_api_key.get_secret_value()
-    if not config.sticker_vision_base_url:
-        key = key or chat_api_key
     if not key:
         return None
     try:

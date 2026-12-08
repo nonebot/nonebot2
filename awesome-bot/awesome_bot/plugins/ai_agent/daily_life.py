@@ -9,6 +9,7 @@ from nonebot import get_bots, logger, require
 from openai import APIError, AsyncOpenAI
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from .minimax import reasoning_options
 from .persona_memory import BEIJING_TIME, TOPICS, config, request_life
 from .prompts import build_persona_context
 
@@ -67,6 +68,7 @@ async def advance_life(
         timeout=30, max_retries=0
     ).chat.completions.create(
         model=model,
+        extra_body=reasoning_options(model),
         messages=[
             {"role": "system", "content": prompt},
             {"role": "user", "content": reference},

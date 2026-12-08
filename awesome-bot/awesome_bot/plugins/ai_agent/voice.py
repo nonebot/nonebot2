@@ -11,7 +11,9 @@ from nonebot import get_plugin_config, logger
 from nonebot.adapters.onebot.v11 import Bot, MessageEvent, MessageSegment
 from nonebot.adapters.onebot.v11.exception import OneBotV11AdapterException
 from openai import APIError, AsyncOpenAI
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import Field, SecretStr
+
+from .minimax import MiniMaxConfig
 
 VOICE_COMMAND = "/语音"
 _MAX_AUDIO_BYTES = 4 * 1024 * 1024
@@ -21,7 +23,7 @@ _DOUBAO_TTS_URL = "https://openspeech.bytedance.com/api/v3/tts/unidirectional"
 _DOUBAO_STREAM_FINISHED = 20_000_000
 
 
-class VoiceConfig(BaseModel):
+class VoiceConfig(MiniMaxConfig):
     voice_stt_provider: Literal["napcat", "openai", "off"] = "napcat"
     voice_stt_base_url: str = "https://api.openai.com/v1"
     voice_stt_api_key: SecretStr = SecretStr("")
@@ -49,10 +51,9 @@ def is_voice_command(text: str) -> bool:
     return text.split(maxsplit=1)[:1] == [VOICE_COMMAND]
 
 
-async def _openai_transcription(bot: Bot, segment: MessageSegment) -> str | None:
-    api_key = config.voice_stt_api_key.get_secret_value()
+async def _read_record(bot: Bot, segment: MessageSegment) -> bytes | None:
     file_id = segment.data.get("file_id") or segment.data.get("file")
-    if not api_key or not isinstance(file_id, str) or not file_id:
+    if not isinstance(file_id, str) or not file_id:
         return None
     # QQ 上报的是文件 ID。只把标识交给 NapCat，忽略消息里的 URL 和本地路径。
     if any(char in file_id for char in (":", "\\")) or file_id.startswith("/"):
@@ -69,8 +70,26 @@ async def _openai_transcription(bot: Bot, segment: MessageSegment) -> str | None
     if not isinstance(encoded, str) or not 0 < len(encoded) <= _MAX_BASE64_LENGTH:
         return None
     audio = b64decode(encoded, validate=True)
-    if not 0 < len(audio) <= _MAX_AUDIO_BYTES:
+    return audio if 0 < len(audio) <= _MAX_AUDIO_BYTES else None
+
+
+async def _api_transcription(bot: Bot, segment: MessageSegment) -> str | None:
+    key = config.minimax_api_key if config.minimax_enabled else config.voice_stt_api_key
+    api_key = key.get_secret_value()
+    if not api_key or not (audio := await _read_record(bot, segment)):
         return None
+    if config.minimax_enabled:
+        async with httpx.AsyncClient(timeout=config.voice_timeout_seconds) as client:
+            response = await client.post(
+                f"{config.minimax_base_url}/v1/speech_to_text",
+                headers=config.minimax_headers(),
+                data={"model": config.minimax_stt_model, "response_format": "json"},
+                files={"file": ("voice.mp3", audio, "audio/mpeg")},
+            )
+            response.raise_for_status()
+            payload = response.json()
+        text = payload.get("text") if isinstance(payload, dict) else None
+        return (text.strip() or None) if isinstance(text, str) else None
     async with AsyncOpenAI(
         base_url=config.voice_stt_base_url,
         api_key=api_key,
@@ -91,9 +110,9 @@ async def transcribe_voice(
     segment: MessageSegment,
 ) -> str | None:
     try:
-        if config.voice_stt_provider == "openai":
+        if config.minimax_enabled or config.voice_stt_provider == "openai":
             return await asyncio.wait_for(
-                _openai_transcription(bot, segment),
+                _api_transcription(bot, segment),
                 timeout=config.voice_timeout_seconds,
             )
         if config.voice_stt_provider == "napcat":
@@ -107,12 +126,41 @@ async def transcribe_voice(
                 return text.strip() or None
     except (
         APIError,
+        httpx.HTTPError,
         OneBotV11AdapterException,
         ValueError,
         asyncio.TimeoutError,
     ) as exc:
         logger.warning("语音转文字失败 ({})", type(exc).__name__)
     return None
+
+
+async def _minimax_speech(text: str) -> bytes:
+    async with httpx.AsyncClient(timeout=config.voice_timeout_seconds) as client:
+        response = await client.post(
+            f"{config.minimax_base_url}/v1/t2a_v2",
+            headers=config.minimax_headers(),
+            json={
+                "model": config.minimax_tts_model,
+                "text": text,
+                "stream": False,
+                "output_format": "hex",
+                "voice_setting": {"voice_id": config.minimax_tts_voice},
+                "audio_setting": {"format": "mp3"},
+            },
+        )
+        response.raise_for_status()
+        payload = response.json()
+    status = payload["base_resp"]["status_code"]
+    if type(status) is not int:
+        raise ValueError
+    if status != 0:
+        logger.warning("MiniMax 语音合成失败（服务错误码 {}）", status)
+        return b""
+    encoded = payload["data"]["audio"]
+    if not isinstance(encoded, str) or len(encoded) > 2 * _MAX_AUDIO_BYTES:
+        return b""
+    return bytes.fromhex(encoded)
 
 
 async def _doubao_speech(text: str, api_key: str) -> bytes:
@@ -175,7 +223,9 @@ async def _openai_speech(text: str, api_key: str) -> bytes:
 
 
 async def _synthesize_speech(text: str, api_key: str) -> MessageSegment | None:
-    if config.voice_tts_base_url.rstrip("/") == _DOUBAO_TTS_URL:
+    if config.minimax_enabled:
+        audio = await _minimax_speech(text)
+    elif config.voice_tts_base_url.rstrip("/") == _DOUBAO_TTS_URL:
         audio = await _doubao_speech(text, api_key)
     else:
         audio = await _openai_speech(text, api_key)
@@ -189,7 +239,8 @@ async def synthesize_voice(
     *,
     timeout: float | None = None,
 ) -> MessageSegment | None:
-    api_key = config.voice_tts_api_key.get_secret_value()
+    key = config.minimax_api_key if config.minimax_enabled else config.voice_tts_api_key
+    api_key = key.get_secret_value()
     if not api_key or not 0 < len(text) <= _MAX_SPEECH_CHARACTERS:
         return None
     if timeout is None:
@@ -206,6 +257,13 @@ async def synthesize_voice(
             "语音合成失败，改用文字回复（HTTP {}）", exc.response.status_code
         )
         return None
-    except (APIError, httpx.HTTPError, ValueError, asyncio.TimeoutError) as exc:
+    except (
+        APIError,
+        httpx.HTTPError,
+        KeyError,
+        TypeError,
+        ValueError,
+        asyncio.TimeoutError,
+    ) as exc:
         logger.warning("语音合成失败，改用文字回复 ({})", type(exc).__name__)
         return None

@@ -24,6 +24,7 @@ from openai import AsyncOpenAI
 from pydantic import BaseModel, ConfigDict
 
 from .config import Config
+from .minimax import reasoning_options
 
 storage = require("db_storage")
 
@@ -157,7 +158,10 @@ async def _extract(sources: list[dict], existing: list[dict]) -> Extraction:
                 model=config.chat_model, messages=messages, response_format=Extraction,
             )
             return response.choices[0].message.parsed or Extraction(memories=[])
-        response = await client.chat.completions.create(model=config.chat_model, messages=messages)
+        response = await client.chat.completions.create(
+            model=config.chat_model, messages=messages,
+            extra_body=reasoning_options(config.chat_model),
+        )
         choice = response.choices[0]
         if choice.finish_reason != "stop" or choice.message.refusal or not choice.message.content:
             return Extraction(memories=[])
@@ -204,7 +208,7 @@ async def _process(key: tuple[int, int], message_ids: set[int]) -> None:
 
 
 def queue_private_messages(events: list[PrivateMessageEvent]) -> None:
-    if not config.memory_auto_enabled or not events:
+    if not config.memory_auto_enabled or not config.chat_api_key or not events:
         return
     eligible = [
         event.message_id for event in events
