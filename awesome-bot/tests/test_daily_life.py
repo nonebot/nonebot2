@@ -3,7 +3,7 @@
 import importlib
 import json
 import sys
-from datetime import date
+from datetime import datetime, timezone
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
@@ -41,12 +41,18 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
             if suffix == "":
                 stores.append(payload)
                 return {"memory": payload}
-            return {"memories": stores if "request_id" in payload else []}
+            return {
+                "memories": [
+                    entry
+                    for entry in stores
+                    if entry["request_id"] == payload.get("request_id")
+                ]
+            }
 
-        day = date(2026, 12, 7)
+        morning = datetime(2026, 12, 7, 9, tzinfo=daily_life.BEIJING_TIME)
         with patch.object(daily_life, "request_life", side_effect=request):
-            await daily_life.advance_life("1001", day, client, "test-model")
-            await daily_life.advance_life("1001", day, client, "test-model")
+            await daily_life.advance_life("1001", morning, client, "test-model")
+            await daily_life.advance_life("1001", morning, client, "test-model")
 
         create.assert_awaited_once()
         reference = json.loads(create.await_args.kwargs["messages"][1]["content"])
@@ -57,7 +63,74 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
                 {
                     **plan,
                     "on_date": "2026-12-07",
-                    "request_id": "daily-life-2026-12-07",
+                    "request_id": "daily-life-2026-12-07-plan",
                 }
             ],
         )
+
+    async def test_daytime_stages_use_earlier_records_and_keep_one_entry_each(
+        self,
+    ) -> None:
+        morning_plan = {"title": "学两道菜", "state": "planned"}
+        progress = {
+            "title": "挑了个菜谱",
+            "content": "午休看好菜谱，等下班再试。",
+            "topics": ["日常"],
+            "state": "planned",
+        }
+        evening = {
+            "title": "试做番茄炒蛋",
+            "content": "晚饭试做了一盘番茄炒蛋。",
+            "topics": ["日常"],
+            "state": "done",
+        }
+        stores = [{**morning_plan, "request_id": "daily-life-2026-12-07-plan"}]
+        create = AsyncMock(
+            side_effect=[
+                SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(
+                            message=SimpleNamespace(content=json.dumps(entry))
+                        )
+                    ]
+                )
+                for entry in (progress, evening)
+            ]
+        )
+        client = SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create)),
+        )
+        client.with_options = lambda **_options: client
+
+        async def request(_persona: str, suffix: str, payload: dict) -> dict:
+            if suffix == "":
+                stores.append(payload)
+                return {"memory": payload}
+            if key := payload.get("request_id"):
+                return {
+                    "memories": [
+                        entry for entry in stores if entry["request_id"] == key
+                    ]
+                }
+            return {"memories": stores}
+
+        with patch.object(daily_life, "request_life", side_effect=request):
+            # 05:00 UTC 和 12:00 UTC 分别为北京时间 13:00 与 20:00。
+            for hour in (0, 5, 6, 12, 13):
+                now = datetime(2026, 12, 7, hour, tzinfo=timezone.utc)
+                await daily_life.advance_life("1001", now, client, "test-model")
+
+        self.assertEqual(create.await_count, 2)
+        self.assertEqual(
+            [entry["request_id"] for entry in stores],
+            [
+                "daily-life-2026-12-07-plan",
+                "daily-life-2026-12-07-progress",
+                "daily-life-2026-12-07",
+            ],
+        )
+        initial = json.loads(create.await_args_list[0].kwargs["messages"][1]["content"])
+        latest = json.loads(create.await_args_list[1].kwargs["messages"][1]["content"])
+        self.assertEqual(initial["今天的角色记录"][0]["title"], morning_plan["title"])
+        self.assertEqual(latest["今天的角色记录"][1]["title"], progress["title"])
+        self.assertEqual(stores[-1]["state"], "done")
