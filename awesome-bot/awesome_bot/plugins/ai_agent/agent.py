@@ -151,6 +151,7 @@ _SENTENCE_BREAK = re.compile(
     r"\r?\n+|(?<=[。！？!?])(?=[ \t]*[\w\x00])|(?<=\.)(?=[ \t]*[\u3400-\u9fff])",
 )
 _OPTIONAL_GROUP_REPLY_SECONDS = 8.0
+_GROUP_TOPIC_VISION_SECONDS = 2.0
 _TOPIC_RECHECK_MESSAGES = 6
 _GROUP_INTENT_PAUSE_SECONDS = 4.0
 _GROUP_FOLLOWUP_SECONDS = 120.0
@@ -457,16 +458,22 @@ def _can_ignore_sticker_batch(batch: Sequence[MessageEvent]) -> bool:
 
 
 async def _describe_latest_media(
-    bot: Bot, batch: Sequence[MessageEvent],
+    bot: Bot, batch: Sequence[MessageEvent], *, timeout: float | None = None,
 ) -> tuple[MessageEvent, str] | None:
     for item in reversed(batch):
         images = visual_segments(item)
         if not images:
             continue
-        description = await describe_sticker(
-            bot, images[0], chat_base_url=config.chat_base_url,
-            chat_api_key=config.chat_api_key,
-        )
+        try:
+            description = await asyncio.wait_for(
+                describe_sticker(
+                    bot, images[0], chat_base_url=config.chat_base_url,
+                    chat_api_key=config.chat_api_key,
+                ),
+                timeout=timeout,
+            )
+        except asyncio.TimeoutError:
+            return None
         return (item, description) if description else None
     return None
 
@@ -505,7 +512,7 @@ async def _reply_to_messages(
         if item.reply and (quoted_hints := media_hints(item.reply.message)):
             content = f"{content}\n[引用消息的媒体] {quoted_hints}"
         if vision is not None and vision[0] is item:
-            content = f"{content}\n[媒体识别，仅供参考] {vision[1]}"
+            content = f"{content}\n[媒体线索，结合发言人和上下文理解] {vision[1]}"
         if (record := voice_segment(item)) is not None:
             transcript = await transcribe_voice(bot, item, record)
             if transcript:
@@ -563,7 +570,7 @@ async def _reply_to_messages(
         prompt += "\n这条消息要直接回应对方发来的内容。手头有事时也可以先回一两句。"
     elif _can_ignore_sticker_batch(batch):
         prompt += (
-            "\n对方只发了表情，没有提出问题。结合前文判断是想继续聊还是表达一下感受。"
+            "\n这批只有表情。结合前文判断表情本身是否在提问、邀请、接话或表达感受。"
             f"能自然接话就简短回应，只有情绪回应或话题收尾时可以只输出 {_NO_REPLY}。"
         )
     if mode == "auto_voice":
@@ -824,7 +831,7 @@ async def _send_reply(
 
 
 async def _choose_group_topic_reply(
-    batch: Sequence[GroupMessageEvent], *, followups_only: bool = False,
+    bot: Bot, batch: Sequence[GroupMessageEvent], *, followups_only: bool = False,
 ) -> GroupTopicReply | None:
     model = client
     if model is None:
@@ -840,7 +847,7 @@ async def _choose_group_topic_reply(
     if not allowed:
         return None
     latest = batch[-1]
-    history, personality = await asyncio.gather(
+    history, personality, vision = await asyncio.gather(
         load_history(
             latest,
             min(config.chat_history_limit, 12),
@@ -848,6 +855,10 @@ async def _choose_group_topic_reply(
             batch_message_ids={event.message_id for event in batch},
         ),
         load_personality(latest.self_id),
+        _describe_latest_media(
+            bot, [event for index, event in enumerate(batch) if index in allowed],
+            timeout=_GROUP_TOPIC_VISION_SECONDS,
+        ),
     )
     events = []
     directory = group_people.names(latest)
@@ -855,6 +866,10 @@ async def _choose_group_topic_reply(
         content = " ".join(group_message_text(event).split())[:400]
         if hints := media_hints(event.original_message):
             content = f"{content} {hints}".strip()
+        if event.reply and (quoted_hints := media_hints(event.reply.message)):
+            content = f"{content}\n[引用消息的媒体] {quoted_hints}"
+        if vision is not None and vision[0] is event:
+            content = f"{content}\n[媒体线索，结合发言人和上下文理解] {vision[1]}"
         aliases = names_in_text(event.get_plaintext(), directory)
         events.append({
             "编号": index + 1,
@@ -918,7 +933,9 @@ async def _run_group_topic(
     try:
         async with _reply_slot(lock, deadline):
             selected = await asyncio.wait_for(
-                _choose_group_topic_reply(batch, followups_only=topic.followups_only),
+                _choose_group_topic_reply(
+                    bot, batch, followups_only=topic.followups_only,
+                ),
                 timeout=_remaining(deadline),
             )
             if topic.interrupted or _group_requests.get(key):
@@ -932,7 +949,7 @@ async def _run_group_topic(
                     recent.insert(0, selected.event)
                 selected = await asyncio.wait_for(
                     _choose_group_topic_reply(
-                        recent, followups_only=topic.followups_only,
+                        bot, recent, followups_only=topic.followups_only,
                     ),
                     timeout=_remaining(deadline),
                 )
