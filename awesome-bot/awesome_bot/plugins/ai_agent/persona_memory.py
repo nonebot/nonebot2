@@ -6,16 +6,16 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
-from nonebot import get_plugin_config, logger
+from nonebot import get_driver, get_plugin_config, logger
 from nonebot.adapters.onebot.v11 import MessageEvent, PrivateMessageEvent
-from openai.types.chat import ChatCompletionToolUnionParam
+from openai.types.chat import ChatCompletionFunctionToolParam
 from pydantic import BaseModel, Field
 
 
 class MuseConfig(BaseModel):
     muse_api_url: str = "http://127.0.0.1:8000"
     muse_api_token: str = ""
-    muse_auto_life_enabled: bool = True
+    muse_auto_life_enabled: bool = False
     xiaoli_trusted_qq_users: set[str] = Field(default_factory=set)
 
 
@@ -24,7 +24,7 @@ BEIJING_TIME = timezone(timedelta(hours=8))
 TOPICS = ["家庭", "朋友", "学校", "工作", "感情", "旅行", "日常"]
 PERSONA_TOOL_NAMES = {"recall_life", "remember_life"}
 
-PERSONA_TOOLS: list[ChatCompletionToolUnionParam] = [
+PERSONA_TOOLS: list[ChatCompletionFunctionToolParam] = [
     {
         "type": "function",
         "function": {
@@ -81,6 +81,25 @@ def can_share_personal_details(event: MessageEvent) -> bool:
     )
 
 
+def is_admin_private(event: MessageEvent) -> bool:
+    return (
+        isinstance(event, PrivateMessageEvent)
+        and event.sub_type == "friend"
+        and event.user_id != event.self_id
+        and str(event.user_id) in get_driver().config.superusers
+    )
+
+
+def available_persona_tools(
+    event: MessageEvent,
+) -> list[ChatCompletionFunctionToolParam]:
+    if not config.muse_api_token or not can_share_personal_details(event):
+        return []
+    if is_admin_private(event):
+        return PERSONA_TOOLS
+    return [tool for tool in PERSONA_TOOLS if tool["function"]["name"] == "recall_life"]
+
+
 async def use_persona_memory(
     name: str,
     arguments: dict[str, Any],
@@ -88,6 +107,8 @@ async def use_persona_memory(
     operation: str,
 ) -> str:
     if name not in PERSONA_TOOL_NAMES or not can_share_personal_details(event):
+        return '{"status":"unavailable"}'
+    if name == "remember_life" and not is_admin_private(event):
         return '{"status":"unavailable"}'
     if name == "recall_life":
         suffix = "/search"

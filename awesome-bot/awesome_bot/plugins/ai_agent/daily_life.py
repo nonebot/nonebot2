@@ -1,7 +1,7 @@
 """定时续写小黎的角色生活，不需要先收到 QQ 消息。"""
 
 import json
-from datetime import date, datetime, time
+from datetime import date, datetime
 from typing import Literal
 
 import httpx
@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .minimax import reasoning_options
 from .persona_memory import BEIJING_TIME, TOPICS, config, request_life
-from .prompts import build_persona_context
+from .prompts import beijing_clock_label, beijing_date_label, build_persona_context
 
 _DAILY_INSTRUCTIONS = """\
 你现在在推进小黎自己的角色生活。眼前没有聊天对象，最后只需要写一条内部记录。
@@ -63,8 +63,13 @@ async def advance_life(
         },
         ensure_ascii=False,
     )
-    timestamp = int(datetime.combine(today, time.min, BEIJING_TIME).timestamp())
-    prompt = build_persona_context(timestamp) + "\n\n" + _DAILY_INSTRUCTIONS
+    current_time = beijing_clock_label(datetime.now(BEIJING_TIME).timestamp())
+    prompt = (
+        f"{build_persona_context(today)}\n\n"
+        f"当前北京时间是 {current_time}。"
+        f"这次要写入生活时间线的日期是 {beijing_date_label(today)}。\n"
+        f"{_DAILY_INSTRUCTIONS}"
+    )
     response = await client.with_options(
         timeout=30, max_retries=0
     ).chat.completions.create(

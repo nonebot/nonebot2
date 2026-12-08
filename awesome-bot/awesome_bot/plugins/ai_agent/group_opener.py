@@ -2,6 +2,7 @@
 
 import asyncio
 from dataclasses import dataclass
+from time import time
 
 from nonebot import get_bots, get_driver, logger
 from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent, MessageSegment
@@ -112,7 +113,7 @@ class GroupOpener:
             min(self.settings.chat_history_limit, 12),
             min(self.settings.chat_history_max_chars, 3500),
         )
-        prompt = build_system_prompt(event.time) + "\n" + _OPENING_PROMPT
+        prompt = build_system_prompt(time()) + "\n" + _OPENING_PROMPT
         latest = " ".join(group_message_text(event).split())[:800]
         model = self.client.with_options(max_retries=0)
         response = await model.chat.completions.create(

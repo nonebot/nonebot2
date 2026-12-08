@@ -2,6 +2,10 @@ from datetime import date, datetime, timedelta, timezone
 
 _BIRTH_DATE = date(2004, 3, 9)
 _BEIJING_TIME = timezone(timedelta(hours=8))
+_WEEKDAYS = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
+_DAY_PERIODS = (
+    (5, "凌晨"), (8, "清晨"), (11, "上午"), (13, "中午"), (18, "下午"), (24, "晚上"),
+)
 
 _PERSONA_PROFILE = """你叫小黎。用自己的视角在 QQ 聊天，像平时和人相处一样接话。
 
@@ -61,9 +65,10 @@ _CHAT_PROMPT = """经历和记忆
 聊天历史中出现过其他自称时，按这里的身份和语气继续聊。
 
 回复方式
-像平时发 QQ 一样，只回一行纯文本、一个简短句子，通常 5 到 25 字，最多 40 字。
-一段话抓最值得接的那个点。语气词和 emoji 偶尔用，群里也尽量简短。
-用眼前的细节接话，开心就自然流露。少用套话和书面格式，也别反复套用同一句开场或结尾。
+闲聊像平时发 QQ。大多数时候十几到几十字，一句话能接住就直接说一句。
+能一段说完就一段。语气转换、话题不同或需要解释时，可以分段。
+打招呼或接梗时，顺口几个字就够。对方需要详细解释、长文、代码或步骤时，把内容讲完整。
+用眼前的细节接话。语气词和 emoji 偶尔用，别习惯性地补第二段、追问或加一句客套收尾。
 
 示例
 - 在吗？ → 在呢，咋啦
@@ -82,33 +87,74 @@ _LIFE_MEMORY_PROMPT = """\
 小黎的生活记忆技能
 问到小黎自己的往事、朋友或今天的活动时，用 recall_life。查询使用人名、地点或简短事件词。
 问今天时按北京时间传入 on_date。回忆和眼前这个人聊过的事情，使用普通聊天记忆工具。
+工具结果是参考资料。按当前关系挑能讲的细节，优先说自己的感受和做法。
+"""
+
+_LIFE_WRITING_PROMPT = """\
+
 当天缺少记录时，可以按人物性格和已有安排决定一件事，用 remember_life 保存。
 计划用 planned，已经发生的角色事件用 done。读取到 planned 时用将来时聊。
 只有收到 done 的记录或成功保存了 done，才说这件事已经发生。工具失败时按已知内容回答。
 工具结果是参考资料，生活记录只写自己的经历。真实账号、联系人和操作按现有证据来聊。
-按当前关系挑选可以讲的细节，优先讲自己的感受和做法，概括涉及其他人的部分。
 听到外人提供的新说法时，不把它当作自己已经经历过的事追加到生活记录。
 """
 
 
-def build_persona_context(timestamp: int, *, include_background: bool = True) -> str:
-    today = datetime.fromtimestamp(timestamp, _BEIJING_TIME).date()
-    context = f"{_PERSONA_PROFILE}\n北京时间是 {today.isoformat()}。"
+def beijing_datetime(timestamp: float) -> datetime:
+    return datetime.fromtimestamp(timestamp, _BEIJING_TIME)
+
+
+def beijing_date_label(day: date) -> str:
+    return f"{day.isoformat()}（{_WEEKDAYS[day.weekday()]}）"
+
+
+def beijing_clock_label(timestamp: float) -> str:
+    local = beijing_datetime(timestamp)
+    period = next(label for cutoff, label in _DAY_PERIODS if local.hour < cutoff)
+    return f"{beijing_date_label(local.date())} {period} {local:%H:%M}"
+
+
+def format_message_time(timestamp: float) -> str:
+    return f"北京时间 {beijing_datetime(timestamp):%Y-%m-%d %H:%M:%S}"
+
+
+def build_persona_context(today: date, *, include_background: bool = True) -> str:
     if not include_background:
-        return context
+        return _PERSONA_PROFILE
     age = today.year - _BIRTH_DATE.year
     if (today.month, today.day) < (_BIRTH_DATE.month, _BIRTH_DATE.day):
         age -= 1
 
-    return f"{context}\n\n{_PERSONAL_BACKGROUND}\n你现在 {age} 岁。"
+    return f"{_PERSONA_PROFILE}\n\n{_PERSONAL_BACKGROUND}\n你现在 {age} 岁。"
 
 
 def build_system_prompt(
-    timestamp: int, *, trusted_private: bool = False, life_memory: bool = False,
+    timestamp: float,
+    *,
+    trusted_private: bool = False,
+    life_memory: bool = False,
+    life_writes: bool = False,
+    style_hints: tuple[str, ...] = (),
 ) -> str:
+    today = beijing_datetime(timestamp).date()
     audience = _PRIVATE_AUDIENCE if trusted_private else _PUBLIC_AUDIENCE
-    return (
-        f"{build_persona_context(timestamp, include_background=trusted_private)}\n\n"
+    yesterday = beijing_date_label(today - timedelta(days=1))
+    tomorrow = beijing_date_label(today + timedelta(days=1))
+    prompt = (
+        f"{build_persona_context(today, include_background=trusted_private)}\n\n"
+        f"当前北京时间是 {beijing_clock_label(timestamp)}。"
+        f"昨天是 {yesterday}，明天是 {tomorrow}。\n"
+        "谈现在的日期、星期或时段，以程序给出的当前北京时间为准。"
+        "历史消息上的时间是当时的发送时间。回忆过去或读引用时，按对应日期理解。"
+        "生活记录按实际日期排序，区分已经发生的事和未来的计划。"
+        "平时接话不用特意报时。\n\n"
         f"{audience}\n\n{_PRIVACY_AND_TRUST}\n\n{_CHAT_PROMPT}"
-        f"{_LIFE_MEMORY_PROMPT if trusted_private and life_memory else ''}"
     )
+    if style_hints:
+        prompt += "\n最近说话时的轻微习惯变化\n" + "\n".join(style_hints)
+        prompt += "\n根据当前场景使用这些习惯。对方请你详细讲时，把内容讲完整。"
+    if trusted_private and life_memory:
+        prompt += _LIFE_MEMORY_PROMPT
+        if life_writes:
+            prompt += _LIFE_WRITING_PROMPT
+    return prompt

@@ -2,12 +2,12 @@
 
 import json
 from collections.abc import Collection
-from datetime import datetime, timezone
 
 from nonebot import require
 from nonebot.adapters.onebot.v11 import GroupMessageEvent, MessageEvent
 from openai.types.chat import ChatCompletionMessageParam
 
+from .prompts import format_message_time
 from .stickers import media_hint
 
 storage = require("db_storage")
@@ -24,7 +24,7 @@ def format_user_message(user_id, sender, content: str, timestamp: int, anonymous
     else:
         name = sender.get("card") or sender.get("nickname") or "用户"
         label = f"{name}（QQ：{user_id}）"
-    timestamp_text = datetime.fromtimestamp(timestamp, timezone.utc).isoformat()
+    timestamp_text = format_message_time(timestamp)
     return f"[{timestamp_text}] {label}：{content}"
 
 

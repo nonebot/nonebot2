@@ -47,7 +47,11 @@ class PersonaMemoryTests(IsolatedAsyncioTestCase):
                 transport=httpx.MockTransport(request_handler),
             )
 
-        with patch("nonebot.get_plugin_config", return_value=settings):
+        driver = SimpleNamespace(config=SimpleNamespace(superusers={"551"}))
+        with (
+            patch("nonebot.get_plugin_config", return_value=settings),
+            patch("nonebot.get_driver", return_value=driver),
+        ):
             namespace = run_path(str(MODULE))
         remember = {
             "title": "买早餐",
@@ -67,6 +71,12 @@ class PersonaMemoryTests(IsolatedAsyncioTestCase):
         self.assertEqual(requests[0], requests[1])
         self.assertEqual(requests[0][0], "/v1/personas/xiaoli/1001/memories")
         self.assertEqual(requests[2], (requests[0][0] + "/search", {"query": "烧饼"}))
+        with patch("httpx.AsyncClient") as http:
+            denied = await namespace["use_persona_memory"](
+                "remember_life", remember, other, "0:0"
+            )
+            self.assertEqual(json.loads(denied), {"status": "unavailable"})
+            http.assert_not_called()
 
     async def test_life_tools_require_verified_friend_in_private_chat(self) -> None:
         settings = SimpleNamespace(xiaoli_trusted_qq_users={"551"})

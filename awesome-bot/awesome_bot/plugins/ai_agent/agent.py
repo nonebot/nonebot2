@@ -344,7 +344,7 @@ async def _reply_to_messages(
 
     personality = await load_personality(event.self_id)
     prompt = build_system_prompt(
-        event.time, trusted_private=can_share_personal_details(event),
+        time(), trusted_private=can_share_personal_details(event),
         life_memory=bool(persona_config.muse_api_token),
         life_writes=is_admin_private(event), style_hints=personality.hints(),
     )
@@ -509,7 +509,7 @@ async def _choose_group_topic_reply(
             content = f"[正在引用小黎的消息] {content}"
         lines.append(f"{index}. {_format_context_message(event, content)}")
     personality = await load_personality(latest.self_id)
-    chat_prompt = build_system_prompt(latest.time, style_hints=personality.hints())
+    chat_prompt = build_system_prompt(time(), style_hints=personality.hints())
     prompt = f"{chat_prompt}\n\n{GROUP_TOPIC_PROMPT}"
     response = await model.with_options(max_retries=0).chat.completions.create(
         model=config.chat_model,

@@ -12,6 +12,7 @@ from nonebot.adapters.onebot.v11 import (
 from openai.types.chat import ChatCompletionToolUnionParam
 
 from .long_term import db, private_scope
+from .prompts import format_message_time
 
 storage = require("db_storage")
 
@@ -44,7 +45,8 @@ async def _search_chat_messages(scope: ConversationScope, query: str, message_id
     hits = await storage.api.search_chat_messages(
         scope=scope, query=query, exclude_message_id=message_id,
     )
-    return json.dumps({"messages": hits}, ensure_ascii=False)
+    messages = [{**hit, "sent_at": format_message_time(hit["time"])} for hit in hits]
+    return json.dumps({"messages": messages}, ensure_ascii=False)
 
 
 async def _related_memories(scope: ConversationScope, user_id: str, query: str) -> list[dict]:
