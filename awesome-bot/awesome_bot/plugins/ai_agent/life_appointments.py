@@ -362,7 +362,12 @@ async def _send_appointment(
 def install_life_appointments() -> None:
     if not config.muse_auto_life_enabled:
         return
-    on_message(rule=_private_friend, priority=90, handlers=[_handle_availability])
+    on_message(
+        rule=_private_friend,
+        priority=90,
+        block=False,
+        handlers=[_handle_availability],
+    )
     require("nonebot_plugin_apscheduler")
     from nonebot_plugin_apscheduler import scheduler
 

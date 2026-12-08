@@ -272,6 +272,23 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
         matcher.stop_propagation.assert_called_once()
         self.assertIn("10:15", matcher.finish.await_args.args[0])
 
+    def test_appointment_matcher_allows_unhandled_messages_to_reach_chat(self) -> None:
+        scheduler = SimpleNamespace(scheduler=Mock())
+        with (
+            patch.object(appointments.config, "muse_auto_life_enabled", new=True),
+            patch.object(appointments, "require"),
+            patch.object(appointments, "on_message") as register,
+            patch.dict(sys.modules, {"nonebot_plugin_apscheduler": scheduler}),
+        ):
+            appointments.install_life_appointments()
+
+        register.assert_called_once_with(
+            rule=appointments._private_friend,
+            priority=90,
+            block=False,
+            handlers=[appointments._handle_availability],
+        )
+
     async def test_due_appointment_sends_one_private_message_to_the_agreed_friend(
         self,
     ) -> None:
