@@ -24,6 +24,7 @@ from openai.types.chat import ChatCompletionMessageParam
 
 from .config import Config
 from .daily_life import install_life_schedule
+from .group_opener import install_group_openers
 from .group_reply import (
     GROUP_TOPIC_PROMPT,
     MENTION_TOOL,
@@ -77,6 +78,8 @@ client = (
 )
 if client is not None:
     install_life_schedule(client, config.chat_model)
+    if config.group_proactive_reply_enabled:
+        install_group_openers(config, client)
 # 同一群或私聊串行回答，成功发送及保存后，下个问题才能继续读取历史。
 _conversation_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 _group_requests: dict[str, int] = {}
