@@ -117,6 +117,14 @@ def should_quote_group_reply(event: GroupMessageEvent, state: T_State) -> bool:
     return activity is not None and activity.message_id != event.message_id
 
 
+def mentions_bot(event: GroupMessageEvent) -> bool:
+    # 适配器可能从处理后的消息移除 @，原始消息仍保留对应消息段。
+    return any(
+        segment.type == "at" and str(segment.data.get("qq")) == str(event.self_id)
+        for segment in event.original_message
+    )
+
+
 MENTION_TOOL_NAME = "mention_group_member"
 MENTION_TOOL: ChatCompletionToolUnionParam = {
     "type": "function",

@@ -290,6 +290,29 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
             bot.send.await_args.args[1].extract_plain_text(), "我在呢，刚看到",
         )
 
+    async def test_urgent_call_bypasses_the_conversation_queue_and_model(self) -> None:
+        group = GroupMessageEvent.model_construct(
+            self_id=123, user_id=555, group_id=20, message_id=10, time=0,
+        )
+        private = PrivateMessageEvent.model_construct(self_id=123, user_id=555)
+        state = {agent.URGENT_CALL_KEY: True, agent.FOCUS_WINDOW_KEY: True}
+        with (
+            patch.object(agent, "_generate_reply", new_callable=AsyncMock) as draft,
+            patch.object(agent, "should_quote_group_reply", return_value=True),
+        ):
+            for event in (group, private):
+                bot = Mock(send=AsyncMock())
+                await agent.reply_to_urgent_call(bot, event, state)
+                bot.send.assert_awaited_once()
+                self.assertEqual(
+                    bot.send.await_args.args[1].extract_plain_text(), "我来了，咋啦",
+                )
+                self.assertEqual(
+                    bot.send.await_args.kwargs,
+                    {"reply_message": True} if event is group else {},
+                )
+        draft.assert_not_awaited()
+
     def test_reaction_requires_stickers_without_mentions(self) -> None:
         self.assertTrue(agent.is_sticker_reaction(Message(MessageSegment.face(182))))
         self.assertFalse(agent.is_sticker_reaction(Message(MessageSegment.image("a.jpg"))))

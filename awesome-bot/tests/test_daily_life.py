@@ -1,5 +1,6 @@
 """Daily life is produced from persona memory without a QQ message event."""
 
+import asyncio
 import importlib
 import json
 import sys
@@ -10,7 +11,12 @@ from types import ModuleType, SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
 
-from nonebot.adapters.onebot.v11 import Message, PrivateMessageEvent
+from nonebot.adapters.onebot.v11 import (
+    GroupMessageEvent,
+    Message,
+    MessageSegment,
+    PrivateMessageEvent,
+)
 
 PACKAGE = "_xiaoli_daily_life_test"
 modules = ModuleType(PACKAGE)
@@ -218,14 +224,23 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
     async def test_appointment_requires_a_confirmation_and_can_only_be_claimed_once(
         self,
     ) -> None:
-        now = datetime(2026, 12, 8, 10, tzinfo=daily_life.BEIJING_TIME)
-        first = await appointments.appointment_reply(1001, 551, "在干嘛", now)
-        self.assertIn("10:15", first)
-        due = int(now.replace(minute=15).timestamp())
-        self.assertEqual(appointments._due_appointments(1001, due), [])
-        accepted = await appointments.appointment_reply(
-            1001, 551, "好", now + timedelta(minutes=1)
-        )
+        now = datetime(2026, 12, 8, 9, 50, tzinfo=daily_life.BEIJING_TIME)
+        start = now.replace(hour=10, minute=0)
+        end = start + timedelta(hours=2)
+        with (
+            patch.object(
+                routine, "busy_focus_end",
+                side_effect=lambda _, moment: end if start <= moment < end else None,
+            ),
+            patch.object(routine, "meals_for", return_value=()),
+        ):
+            first = await appointments.appointment_reply(1001, 551, "/约聊 10:00", now)
+            self.assertIn("12:00", first)
+            due = int(end.timestamp())
+            self.assertEqual(appointments._due_appointments(1001, due), [])
+            accepted = await appointments.appointment_reply(
+                1001, 551, "好", now + timedelta(minutes=1),
+            )
         self.assertIn("我来找你", accepted)
         self.assertEqual(appointments._due_appointments(1001, due), [(551, due)])
         self.assertEqual(appointments._due_appointments(1002, due), [])
@@ -233,17 +248,45 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
         self.assertFalse(appointments._claim_appointment(1001, 551, due, due))
         self.assertEqual(appointments._due_appointments(1001, due), [])
 
-    def test_workday_has_free_time_between_short_focus_blocks(self) -> None:
-        now = datetime(2026, 12, 8, 10, tzinfo=daily_life.BEIJING_TIME)
-        for moment in (now, now.replace(hour=14)):
-            self.assertEqual(routine.busy_reason("1001", moment), "在忙工作")
-        for moment in (
-            now.replace(minute=15), now.replace(hour=11), now.replace(hour=15),
-        ):
-            self.assertEqual(routine.busy_reason("1001", moment), "")
+    def test_weekly_focus_picks_three_days_with_one_block_each(self) -> None:
+        monday = datetime(2026, 12, 7, tzinfo=daily_life.BEIJING_TIME)
+        days = [monday + timedelta(days=day) for day in range(7)]
+        starts = routine._weekly_focus_starts("1001", monday.date())
+        self.assertEqual(len(starts), 3)
+        self.assertNotEqual(
+            starts,
+            routine._weekly_focus_starts("1001", monday.date() + timedelta(days=7)),
+        )
+        for weekday, day in enumerate(days):
+            with self.subTest(weekday=weekday):
+                self.assertIsNone(routine.busy_focus_end("1001", day))
+                if weekday in starts:
+                    start = day + starts[weekday]
+                    end = start + timedelta(hours=2)
+                    before = start - timedelta(minutes=1)
+                    self.assertIsNone(routine.busy_focus_end("1001", before))
+                    self.assertEqual(routine.busy_focus_end("1001", start), end)
+                    self.assertIsNone(routine.busy_focus_end("1001", end))
 
-    async def test_busy_admin_bypasses_automatic_appointment_offer(self) -> None:
+    async def test_concurrent_busy_messages_schedule_one_followup(self) -> None:
         now = datetime(2026, 12, 8, 10, tzinfo=daily_life.BEIJING_TIME)
+        end = now + timedelta(hours=1)
+        with patch.object(appointments, "busy_focus_end", return_value=end):
+            replies = await asyncio.gather(
+                appointments.appointment_reply(1001, 551, "在干嘛", now),
+                appointments.appointment_reply(1001, 551, "有空吗", now),
+            )
+            self.assertCountEqual(
+                replies, ["", "我手头有件事得忙完，今天11:00我来找你哈"],
+            )
+            acknowledged = await appointments.appointment_reply(1001, 551, "好", now)
+            self.assertEqual(acknowledged, "")
+        due = int(end.timestamp())
+        self.assertEqual(appointments._due_appointments(1001, due - 1), [])
+        self.assertEqual(appointments._due_appointments(1001, due), [(551, due)])
+
+    async def test_light_activity_still_allows_private_conversation(self) -> None:
+        now = datetime(2026, 12, 8, 12, tzinfo=daily_life.BEIJING_TIME)
         message = Message("我刚下班")
         admin = PrivateMessageEvent.model_construct(
             self_id=1001, user_id=551, sub_type="friend", message=message,
@@ -254,14 +297,16 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
         other_state = {}
         with (
             patch.object(appointments.config, "muse_auto_life_enabled", new=True),
+            patch.object(appointments, "busy_focus_end", return_value=None),
+            patch.object(appointments, "busy_reason", return_value="在吃饭"),
             patch.object(
                 appointments, "is_admin_private", side_effect=lambda e: e is admin,
             ),
             patch.object(appointments, "datetime") as clock,
         ):
             clock.now.return_value = now
-            await appointments.mark_admin_busy_reply(admin, admin_state)
-            await appointments.mark_admin_busy_reply(other, other_state)
+            await appointments.mark_chat_availability(admin, admin_state)
+            await appointments.mark_chat_availability(other, other_state)
             await appointments._handle_availability(matcher, admin)
             matcher.stop_propagation.assert_not_called()
             matcher.finish.assert_not_awaited()
@@ -269,8 +314,41 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
 
         self.assertEqual(admin_state, {appointments.ADMIN_BUSY_REPLY_KEY: True})
         self.assertEqual(other_state, {})
-        matcher.stop_propagation.assert_called_once()
-        self.assertIn("10:15", matcher.finish.await_args.args[0])
+        matcher.stop_propagation.assert_not_called()
+        matcher.finish.assert_not_awaited()
+
+    async def test_only_admin_can_summon_in_private_or_by_mentioning_xiaoli(
+        self,
+    ) -> None:
+        private = PrivateMessageEvent.model_construct(
+            self_id=1001, user_id=551, sub_type="friend", message=Message("/快来"),
+        )
+        group = GroupMessageEvent.model_construct(
+            self_id=1001, user_id=551, message=Message("快来！"),
+            original_message=MessageSegment.at(1001) + Message(" 快来！"),
+        )
+        with (
+            patch.object(appointments.config, "muse_auto_life_enabled", new=False),
+            patch.object(
+                appointments, "is_admin_private", side_effect=lambda e: e is private,
+            ),
+            patch.object(
+                appointments, "is_admin_message",
+                side_effect=lambda e: e.user_id == private.user_id,
+            ),
+        ):
+            for event in (private, group):
+                state = {}
+                await appointments.mark_chat_availability(event, state)
+                self.assertEqual(state, {appointments.URGENT_CALL_KEY: True})
+            for event in (
+                private.model_copy(update={"user_id": 552}),
+                group.model_copy(update={"user_id": 552}),
+                group.model_copy(update={"original_message": group.message}),
+            ):
+                state = {}
+                await appointments.mark_chat_availability(event, state)
+                self.assertEqual(state, {})
 
     def test_appointment_matcher_allows_unhandled_messages_to_reach_chat(self) -> None:
         scheduler = SimpleNamespace(scheduler=Mock())

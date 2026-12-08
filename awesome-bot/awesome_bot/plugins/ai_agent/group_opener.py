@@ -2,6 +2,7 @@
 
 import asyncio
 from dataclasses import dataclass
+from datetime import datetime
 from time import time
 
 from nonebot import get_bots, get_driver, logger
@@ -12,8 +13,11 @@ from openai import APIError, AsyncOpenAI
 
 from .config import Config
 from .group_reply import group_message_text
+from .life_routine import busy_focus_end
 from .memory import load_history
 from .minimax import reasoning_options
+from .persona_memory import BEIJING_TIME
+from .persona_memory import config as persona_config
 from .prompts import build_system_prompt
 
 _OPENING_COOLDOWN_SECONDS = 30 * 60
@@ -77,6 +81,10 @@ class GroupOpener:
                     continue
                 event = window.latest
                 if not isinstance(get_bots().get(key[0]), Bot):
+                    return
+                if persona_config.muse_auto_life_enabled and busy_focus_end(
+                    key[0], datetime.now(BEIJING_TIME),
+                ):
                     return
                 try:
                     text = await asyncio.wait_for(

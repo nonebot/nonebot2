@@ -81,12 +81,18 @@ def can_share_personal_details(event: MessageEvent) -> bool:
     )
 
 
+def is_admin_message(event: MessageEvent) -> bool:
+    return (
+        event.user_id != event.self_id
+        and str(event.user_id) in get_driver().config.superusers
+    )
+
+
 def is_admin_private(event: MessageEvent) -> bool:
     return (
         isinstance(event, PrivateMessageEvent)
         and event.sub_type == "friend"
-        and event.user_id != event.self_id
-        and str(event.user_id) in get_driver().config.superusers
+        and is_admin_message(event)
     )
 
 

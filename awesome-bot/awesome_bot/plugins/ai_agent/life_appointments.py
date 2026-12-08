@@ -6,22 +6,29 @@ import sqlite3
 from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
+from typing import Literal
 
 from nonebot import get_bots, logger, on_message, require
-from nonebot.adapters.onebot.v11 import Bot, PrivateMessageEvent
+from nonebot.adapters.onebot.v11 import (
+    Bot,
+    GroupMessageEvent,
+    MessageEvent,
+    PrivateMessageEvent,
+)
 from nonebot.adapters.onebot.v11.exception import ActionFailed, NetworkError
 from nonebot.matcher import Matcher
 from nonebot.message import event_preprocessor
 from nonebot.typing import T_State
 
+from .group_reply import mentions_bot
 from .life_routine import (
     Activity,
+    busy_focus_end,
     busy_reason,
-    meals_for,
     next_free_time,
     personal_plans,
 )
-from .persona_memory import BEIJING_TIME, config, is_admin_private
+from .persona_memory import BEIJING_TIME, config, is_admin_message, is_admin_private
 
 _DATABASE = (
     Path(__file__).resolve().parents[3] / "data" / "xiaoli-chat-appointments.sqlite3"
@@ -38,9 +45,6 @@ _CONFIRM = {
     "好呀",
 }
 _CANCEL = {"/取消约聊", "取消约聊", "别来找我了", "今天先不约了"}
-_MEAL_QUESTION = re.compile(
-    r"(?:你)?(?:午饭|晚饭|午餐|晚餐)?\s*(?:吃饭了吗|吃了吗|吃没吃饭|吃的什么|吃什么|吃完了吗)"
-)
 _TIME = re.compile(
     r"(?P<day>今天|明天|今晚)?\s*(?P<period>凌晨|早上|上午|中午|下午|晚上)?\s*"
     r"(?P<hour>\d{1,2}|[一二两三四五六七八九十]{1,3})"
@@ -51,16 +55,37 @@ _NUMBERS.update({"两": 2, "十一": 11, "十二": 12})
 _HOURS_PER_DAY = 24
 _MINUTES_PER_HOUR = 60
 _HOURS_PER_PERIOD = 12
-_REPLY_COOLDOWN = 30
 ADMIN_BUSY_REPLY_KEY = "ai_agent.admin_busy_reply"
+URGENT_CALL_KEY = "ai_agent.urgent_call"
+FOCUS_WINDOW_KEY = "ai_agent.focus_window"
+
+
+def _is_urgent_admin_call(event: MessageEvent) -> bool:
+    text = event.get_plaintext().strip().rstrip("。！!，,？? ")
+    if isinstance(event, PrivateMessageEvent):
+        return text == "/快来" and is_admin_private(event)
+    return (
+        isinstance(event, GroupMessageEvent)
+        and text == "快来"
+        and mentions_bot(event)
+        and is_admin_message(event)
+    )
 
 
 @event_preprocessor
-async def mark_admin_busy_reply(event: PrivateMessageEvent, state: T_State) -> None:
-    if not config.muse_auto_life_enabled or not is_admin_private(event):
+async def mark_chat_availability(event: MessageEvent, state: T_State) -> None:
+    if _is_urgent_admin_call(event):
+        state[URGENT_CALL_KEY] = True
+        return
+    if not config.muse_auto_life_enabled:
         return
     now = datetime.now(BEIJING_TIME)
     persona = str(event.self_id)
+    if busy_focus_end(persona, now):
+        state[FOCUS_WINDOW_KEY] = True
+        return
+    if not is_admin_private(event):
+        return
     try:
         plans = await asyncio.to_thread(personal_plans, persona, now)
     except sqlite3.Error as error:
@@ -126,18 +151,26 @@ def scheduled_chat_times(bot: int, now: datetime) -> tuple[datetime, ...]:
 
 
 def _set_appointment(
-    bot: int, person: int, offered_at: int, offered_for: int, *, confirmed: bool
-) -> None:
-    due = offered_for if confirmed else None
+    bot: int,
+    person: int,
+    offered_at: int,
+    offered_for: int,
+    *,
+    status: Literal["offered", "confirmed", "automatic"],
+) -> bool:
+    due = offered_for if status != "offered" else None
     with closing(_connect()) as db, db:
-        db.execute(
-            """INSERT INTO appointments VALUES (?, ?, ?, ?, ?, NULL, NULL)
-            ON CONFLICT (bot, person) DO UPDATE SET
-                offered_at=excluded.offered_at, offered_for=excluded.offered_for,
-                claimed_at=CASE WHEN excluded.due IS NULL THEN claimed_at END,
-                retry_at=CASE WHEN excluded.due IS NULL THEN retry_at END,
-                due=COALESCE(excluded.due, due)""",
-            (bot, person, offered_at, offered_for, due),
+        return bool(
+            db.execute(
+                """INSERT INTO appointments VALUES (?, ?, ?, ?, ?, NULL, NULL)
+                ON CONFLICT (bot, person) DO UPDATE SET
+                    offered_at=excluded.offered_at, offered_for=excluded.offered_for,
+                    claimed_at=CASE WHEN excluded.due IS NULL THEN claimed_at END,
+                    retry_at=CASE WHEN excluded.due IS NULL THEN retry_at END,
+                    due=COALESCE(excluded.due, due)
+                WHERE NOT ? OR appointments.due IS NULL""",
+                (bot, person, offered_at, offered_for, due, status == "automatic"),
+            ).rowcount
         )
 
 
@@ -192,7 +225,7 @@ def _time_label(when: datetime, now: datetime) -> str:
 
 
 async def appointment_reply(
-    bot: int, person: int, text: str, now: datetime, *, offer_if_busy: bool = True,
+    bot: int, person: int, text: str, now: datetime,
 ) -> str | None:
     now_stamp = int(now.timestamp())
     text = text.strip().rstrip("。！!，,？?")
@@ -208,41 +241,23 @@ async def appointment_reply(
     when = _parse_time(time_text, now) if time_text else None
     if command and when is None:
         return "可以发 /约聊 18:30，或者 /约聊 明天晚上八点"
-    if not offer_if_busy and when is None and text not in _CONFIRM:
-        return None
-    plans = await asyncio.to_thread(personal_plans, str(bot), now)
-    plans = tuple(Activity("忙自己的事", plan.start, plan.end) for plan in plans)
-    appointment = (None, None, None)
-    if when is None:
-        appointment = await asyncio.to_thread(_get_appointment, bot, person)
-        offered_at, offered_for, _ = appointment
+    if when is None and text in _CONFIRM:
+        offered_at, offered_for, due = await asyncio.to_thread(
+            _get_appointment, bot, person,
+        )
         if (
-            text in _CONFIRM
-            and offered_at is not None
+            offered_at is not None
             and offered_for is not None
+            and offered_for != due
             and now_stamp < offered_for
             and 0 <= now_stamp - offered_at <= 10 * 60
         ):
             when = datetime.fromtimestamp(offered_for, BEIJING_TIME)
     if when is not None:
+        plans = await asyncio.to_thread(personal_plans, str(bot), now)
+        plans = tuple(Activity("忙自己的事", plan.start, plan.end) for plan in plans)
         return await _confirm_if_free(bot, person, now, when, plans)
-    if (
-        offer_if_busy
-        and _MEAL_QUESTION.fullmatch(text)
-        and busy_reason(str(bot), now, plans)
-    ):
-        lunch, dinner = meals_for(str(bot), now)
-        meal = (
-            dinner
-            if "晚" in text or ("午" not in text and now >= dinner.ordered)
-            else lunch
-        )
-        return meal.status(now)
-    return (
-        await _busy_reply(bot, person, now, plans, appointment)
-        if offer_if_busy
-        else None
-    )
+    return await _busy_reply(bot, person, now)
 
 
 async def _confirm_if_free(
@@ -262,7 +277,7 @@ async def _confirm_if_free(
         person,
         int(now.timestamp()),
         int(available.timestamp()),
-        confirmed=not reason,
+        status="offered" if reason else "confirmed",
     )
     label = _time_label(available, now)
     return (
@@ -272,33 +287,21 @@ async def _confirm_if_free(
     )
 
 
-async def _busy_reply(
-    bot: int,
-    person: int,
-    now: datetime,
-    plans: tuple[Activity, ...],
-    appointment: tuple[int | None, int | None, int | None],
-) -> str | None:
-    offered_at, _, due = appointment
-    now_stamp = int(now.timestamp())
-    reason = busy_reason(str(bot), now, plans)
-    if not reason:
+async def _busy_reply(bot: int, person: int, now: datetime) -> str | None:
+    end = busy_focus_end(str(bot), now)
+    if end is None:
         return None
-    if due and due > now_stamp:
-        label = _time_label(datetime.fromtimestamp(due, BEIJING_TIME), now)
-        return f"我现在{reason}，按约好的{label}聊哈"
-    if offered_at is not None and now_stamp - offered_at < _REPLY_COOLDOWN:
-        return ""  # Already acknowledged this burst of messages.
-    available = next_free_time(str(bot), now, plans)
-    await asyncio.to_thread(
+    booked = await asyncio.to_thread(
         _set_appointment,
         bot,
         person,
-        now_stamp,
-        int(available.timestamp()),
-        confirmed=False,
+        int(now.timestamp()),
+        int(end.timestamp()),
+        status="automatic",
     )
-    return f"看到啦，我这会儿{reason}，{_time_label(available, now)}找你聊可以吗？"
+    if not booked:
+        return ""  # The same friend already has a scheduled follow-up.
+    return f"我手头有件事得忙完，{_time_label(end, now)}我来找你哈"
 
 
 def _private_friend(event: PrivateMessageEvent) -> bool:
@@ -316,7 +319,6 @@ async def _handle_availability(matcher: Matcher, event: PrivateMessageEvent) -> 
             event.user_id,
             event.get_plaintext(),
             datetime.now(BEIJING_TIME),
-            offer_if_busy=not is_admin_private(event),
         )
     except sqlite3.Error as error:
         logger.warning("小黎的约聊暂时不可用 ({})", type(error).__name__)
@@ -347,7 +349,7 @@ async def _send_appointment(
 ) -> None:
     try:
         await adapter_bot.send_private_msg(
-            user_id=person, message="我来啦，我们约的时间到了，你现在方便嘛？"
+            user_id=person, message="我来啦，你现在方便聊嘛？"
         )
     except ActionFailed as error:
         await asyncio.to_thread(_retry_appointment, bot, person, due, now)

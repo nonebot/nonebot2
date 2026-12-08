@@ -35,13 +35,14 @@ from .group_reply import (
     MENTION_TOOL_NAME,
     GroupTopic,
     group_message_text,
+    mentions_bot,
     parse_topic_reply,
     reply_segments,
     resolve_mention,
     should_quote_group_reply,
 )
 from .image_ocr import attached_images, collect_image_text
-from .life_appointments import ADMIN_BUSY_REPLY_KEY
+from .life_appointments import ADMIN_BUSY_REPLY_KEY, FOCUS_WINDOW_KEY, URGENT_CALL_KEY
 from .life_routine import busy_reason, meal_context, personal_plans
 from .long_term import queue_private_messages
 from .memory import format_user_message, load_history
@@ -137,16 +138,8 @@ def _should_answer(event: MessageEvent) -> bool:
     )
 
 
-def _mentions_bot(event: GroupMessageEvent) -> bool:
-    # 适配器可能从处理后的消息移除了 @，原始消息仍保留该消息段。
-    return any(
-        segment.type == "at" and str(segment.data.get("qq")) == str(event.self_id)
-        for segment in event.original_message
-    )
-
-
 def _is_directed_group_message(event: GroupMessageEvent) -> bool:
-    if _mentions_bot(event) or is_voice_command(event.get_plaintext()):
+    if mentions_bot(event) or is_voice_command(event.get_plaintext()):
         return True
     return event.reply is not None and event.reply.sender.user_id == event.self_id
 
@@ -210,6 +203,13 @@ def _group_reply_busy(self_id: int, group_id: int) -> bool:
 
 
 install_poke_handlers(config, client, _group_reply_busy)
+
+
+def _urgent_call_marked(state: T_State) -> bool:
+    return bool(state.get(URGENT_CALL_KEY))
+
+
+urgent_call = on_message(rule=_urgent_call_marked, priority=5, block=True)
 chat = on_message(rule=_should_answer, priority=99, block=True)
 
 
@@ -839,6 +839,17 @@ async def _reply_directly(
         logger.info("群聊消息 {} 在{}阶段超过回复时限", latest.message_id, stage)
 
 
+@urgent_call.handle()
+async def reply_to_urgent_call(bot: Bot, event: MessageEvent, state: T_State) -> None:
+    message = Message(MessageSegment.text("我来了，咋啦"))
+    if isinstance(event, GroupMessageEvent):
+        key = f"{event.self_id}:group:{event.group_id}"
+        with _group_request(key):
+            await _send_reply(bot, event, state, [message], None)
+    else:
+        await _send_reply(bot, event, state, [message], None)
+
+
 @chat.handle()
 async def handle_chat(bot: Bot, event: MessageEvent, state: T_State) -> None:
     if str(event.user_id) == str(event.self_id):
@@ -861,7 +872,7 @@ async def handle_chat(bot: Bot, event: MessageEvent, state: T_State) -> None:
 
     key = f"{event.self_id}:group:{event.group_id}"
     if not _is_directed_group_message(event):
-        if config.group_proactive_reply_enabled:
+        if config.group_proactive_reply_enabled and not state.get(FOCUS_WINDOW_KEY):
             await _handle_group_topic(bot, event, state, key)
         return
     deadline = _group_deadline(event, config.group_reply_timeout_seconds)

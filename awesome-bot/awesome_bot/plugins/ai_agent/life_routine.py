@@ -4,17 +4,19 @@ import hashlib
 import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
+from functools import lru_cache
 from pathlib import Path
+from random import Random
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .work_schedule import personal_project_time, weekday_focus, work_load
+from .work_schedule import personal_project_time
 
-_FOCUS_BLOCKS = (
-    (time(9, 45), time(10, 15)),
-    (time(14), time(14, 30)),
-)
+_FOCUS_DURATION = timedelta(hours=2)
+_FOCUS_DAYS_PER_WEEK = 3
+_DAYS_PER_WEEK = 7
+_FOCUS_STARTS = range(9 * 60, 19 * 60 + 1)
 _MENUS = ("番茄牛腩饭", "鸡丝凉面", "菌菇鸡肉饭", "馄饨", "青菜鸡蛋面", "照烧鸡腿饭")
 _PLANS = Path(__file__).resolve().parents[3] / "data" / "xiaoli-life-plans.sqlite3"
 
@@ -165,22 +167,34 @@ def meals_for(persona_id: str, now: datetime) -> tuple[Meal, Meal]:
     return meals[0], meals[1]
 
 
+@lru_cache(maxsize=128)
+def _weekly_focus_starts(persona_id: str, monday: date) -> dict[int, timedelta]:
+    rng = Random(f"{persona_id}:{monday.isoformat()}")
+    days = rng.sample(range(_DAYS_PER_WEEK), _FOCUS_DAYS_PER_WEEK)
+    return {day: timedelta(minutes=rng.choice(_FOCUS_STARTS)) for day in days}
+
+
+def busy_focus_end(persona_id: str, now: datetime) -> datetime | None:
+    weekday = now.weekday()
+    monday = now.date() - timedelta(days=weekday)
+    offset = _weekly_focus_starts(persona_id, monday).get(weekday)
+    if offset is None:
+        return None
+    start = datetime.combine(now.date(), time.min, tzinfo=now.tzinfo) + offset
+    end = start + _FOCUS_DURATION
+    return end if start <= now < end else None
+
+
 def busy_reason(
     persona_id: str, now: datetime, plans: tuple[Activity, ...] = ()
 ) -> str:
+    if busy_focus_end(persona_id, now):
+        return "在忙手头的事"
     if any(
         meal.dish and meal.arrived <= now < meal.finished
         for meal in meals_for(persona_id, now)
     ):
         return "在吃饭"
-    if weekday_focus(now):
-        load = work_load(now)
-        if load == "项目工作" and any(
-            start <= now.time() < end for start, end in _FOCUS_BLOCKS
-        ):
-            return "在忙工作"
-        if load == "杂事" and time(10, 30) <= now.time() < time(10, 45):
-            return "在处理几件工作上的杂事"
     if personal_project_time(now):
         return "在弄自己的项目"
     for plan in plans:

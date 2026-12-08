@@ -19,7 +19,8 @@ memory = ModuleType(f"{PACKAGE}.memory")
 memory.load_history = AsyncMock(return_value=[])
 sys.modules[PACKAGE] = package
 sys.modules[memory.__name__] = memory
-group_opener = importlib.import_module(f"{PACKAGE}.group_opener")
+with patch("nonebot.get_plugin_config", side_effect=lambda model: model()):
+    group_opener = importlib.import_module(f"{PACKAGE}.group_opener")
 
 
 def group_event(message_id: int, *, sender: int = 555) -> GroupMessageEvent:
@@ -62,6 +63,22 @@ class GroupOpenerTests(IsolatedAsyncioTestCase):
 
         self.assertEqual(self.opener._windows, {})
         draft.assert_awaited_once()
+        self.bot.send_group_msg.assert_not_awaited()
+
+    async def test_focus_window_skips_the_idle_group_opening(self) -> None:
+        with (
+            patch.object(self.opener, "_draft", new_callable=AsyncMock) as draft,
+            patch.object(
+                group_opener.persona_config, "muse_auto_life_enabled", new=True,
+            ),
+            patch.object(group_opener, "busy_focus_end", return_value=Mock()),
+        ):
+            await self.opener.observe(group_event(1))
+            window = self.opener._windows[self.key]
+            window.last_heard -= 31
+            await asyncio.wait_for(window.task, timeout=1)
+
+        draft.assert_not_awaited()
         self.bot.send_group_msg.assert_not_awaited()
 
     async def test_new_group_activity_discards_the_old_draft_and_starts_a_new_wait(
