@@ -12,9 +12,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from .work_schedule import personal_project_time, weekday_focus, work_load
 
 _FOCUS_BLOCKS = (
-    (time(9, 30), time(11, 30)),
-    (time(13, 30), time(16, 30)),
-    (time(17, 30), time(18)),
+    (time(9, 45), time(10, 15)),
+    (time(14), time(14, 30)),
 )
 _MENUS = ("番茄牛腩饭", "鸡丝凉面", "菌菇鸡肉饭", "馄饨", "青菜鸡蛋面", "照烧鸡腿饭")
 _PLANS = Path(__file__).resolve().parents[3] / "data" / "xiaoli-life-plans.sqlite3"
@@ -180,7 +179,7 @@ def busy_reason(
             start <= now.time() < end for start, end in _FOCUS_BLOCKS
         ):
             return "在忙工作"
-        if load == "杂事" and time(10, 30) <= now.time() < time(11, 30):
+        if load == "杂事" and time(10, 30) <= now.time() < time(10, 45):
             return "在处理几件工作上的杂事"
     if personal_project_time(now):
         return "在弄自己的项目"

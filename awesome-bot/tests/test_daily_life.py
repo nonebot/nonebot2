@@ -10,6 +10,8 @@ from types import ModuleType, SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
 
+from nonebot.adapters.onebot.v11 import Message, PrivateMessageEvent
+
 PACKAGE = "_xiaoli_daily_life_test"
 modules = ModuleType(PACKAGE)
 modules.__path__ = [
@@ -218,8 +220,8 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
     ) -> None:
         now = datetime(2026, 12, 8, 10, tzinfo=daily_life.BEIJING_TIME)
         first = await appointments.appointment_reply(1001, 551, "在干嘛", now)
-        self.assertIn("11:30", first)
-        due = int(now.replace(hour=11, minute=30).timestamp())
+        self.assertIn("10:15", first)
+        due = int(now.replace(minute=15).timestamp())
         self.assertEqual(appointments._due_appointments(1001, due), [])
         accepted = await appointments.appointment_reply(
             1001, 551, "好", now + timedelta(minutes=1)
@@ -230,6 +232,45 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
         self.assertTrue(appointments._claim_appointment(1001, 551, due, due))
         self.assertFalse(appointments._claim_appointment(1001, 551, due, due))
         self.assertEqual(appointments._due_appointments(1001, due), [])
+
+    def test_workday_has_free_time_between_short_focus_blocks(self) -> None:
+        now = datetime(2026, 12, 8, 10, tzinfo=daily_life.BEIJING_TIME)
+        for moment in (now, now.replace(hour=14)):
+            self.assertEqual(routine.busy_reason("1001", moment), "在忙工作")
+        for moment in (
+            now.replace(minute=15), now.replace(hour=11), now.replace(hour=15),
+        ):
+            self.assertEqual(routine.busy_reason("1001", moment), "")
+
+    async def test_busy_admin_bypasses_automatic_appointment_offer(self) -> None:
+        now = datetime(2026, 12, 8, 10, tzinfo=daily_life.BEIJING_TIME)
+        message = Message("我刚下班")
+        admin = PrivateMessageEvent.model_construct(
+            self_id=1001, user_id=551, sub_type="friend", message=message,
+        )
+        other = admin.model_copy(update={"user_id": 552})
+        matcher = Mock(finish=AsyncMock())
+        admin_state = {}
+        other_state = {}
+        with (
+            patch.object(appointments.config, "muse_auto_life_enabled", new=True),
+            patch.object(
+                appointments, "is_admin_private", side_effect=lambda e: e is admin,
+            ),
+            patch.object(appointments, "datetime") as clock,
+        ):
+            clock.now.return_value = now
+            await appointments.mark_admin_busy_reply(admin, admin_state)
+            await appointments.mark_admin_busy_reply(other, other_state)
+            await appointments._handle_availability(matcher, admin)
+            matcher.stop_propagation.assert_not_called()
+            matcher.finish.assert_not_awaited()
+            await appointments._handle_availability(matcher, other)
+
+        self.assertEqual(admin_state, {appointments.ADMIN_BUSY_REPLY_KEY: True})
+        self.assertEqual(other_state, {})
+        matcher.stop_propagation.assert_called_once()
+        self.assertIn("10:15", matcher.finish.await_args.args[0])
 
     async def test_due_appointment_sends_one_private_message_to_the_agreed_friend(
         self,

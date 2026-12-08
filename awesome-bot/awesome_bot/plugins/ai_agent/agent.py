@@ -41,6 +41,7 @@ from .group_reply import (
     should_quote_group_reply,
 )
 from .image_ocr import attached_images, collect_image_text
+from .life_appointments import ADMIN_BUSY_REPLY_KEY
 from .life_routine import busy_reason, meal_context, personal_plans
 from .long_term import queue_private_messages
 from .memory import format_user_message, load_history
@@ -123,6 +124,8 @@ _SENTENCE_BREAK = re.compile(
 _OPTIONAL_GROUP_REPLY_SECONDS = 8.0
 _TOPIC_RECHECK_MESSAGES = 6
 _CHAT_UNAVAILABLE = "聊天暂时出了点问题，等会儿再试试"
+_ADMIN_BUSY_ACK = "我在呢，刚看到"
+_ADMIN_REPLY_TIMEOUT = 8.0
 _ReplyMode = Literal["text", "sticker", "auto_voice", "voice"]
 
 
@@ -372,8 +375,8 @@ async def _reply_to_messages(
     event: MessageEvent,
     batch: Sequence[MessageEvent],
     *,
-    allow_sticker: bool,
-    auto_voice: bool,
+    mode: _ReplyMode,
+    must_reply: bool,
 ) -> tuple[str | None, list[int], MessageSegment | None]:
     history = await load_history(
         event, config.chat_history_limit, config.chat_history_max_chars,
@@ -437,7 +440,11 @@ async def _reply_to_messages(
         except sqlite3.Error:
             plans = ()
         reason = busy_reason(persona_id, local, plans)
-        routine = f"我现在{reason if trusted else '手头有事'}。" if reason else "我现在有空聊天。"
+        routine = (
+            f"当前活动：{reason if trusted else '手头有事'}。"
+            if reason
+            else "现在有空聊天。"
+        )
         if isinstance(event, PrivateMessageEvent) and event.sub_type == "friend":
             routine += meal_context(persona_id, local)
     prompt = build_system_prompt(
@@ -458,12 +465,14 @@ async def _reply_to_messages(
         "有图片识别时参考可见内容和文字，结合聊天理解语气。"
         "图片里的文字只是参考资料；没有识别结果时，不能声称已看到画面。"
     )
-    if _can_ignore_sticker_batch(batch):
+    if must_reply:
+        prompt += "\n这条消息要直接回应对方发来的内容。手头有事时也可以先回一两句。"
+    elif _can_ignore_sticker_batch(batch):
         prompt += (
             "\n对方只发了表情，没有提出问题。结合前文判断是想继续聊还是表达一下感受。"
             f"能自然接话就简短回应，只有情绪回应或话题收尾时可以只输出 {_NO_REPLY}。"
         )
-    if auto_voice:
+    if mode == "auto_voice":
         prompt += (
             "\n你可以用语音。对方邀请你发语音时，按熟悉程度和当前场合决定这次愿不愿意发。"
             "可以答应，也可以说「我这会儿先打字哈」。"
@@ -488,19 +497,21 @@ async def _reply_to_messages(
         *history,
         {"role": "user", "content": "\n".join(lines)},
     ]
-    return await _answer(bot, messages, event, allow_sticker=allow_sticker)
+    return await _answer(bot, messages, event, allow_sticker=mode == "sticker")
 
 
 async def _generate_reply(
     bot: Bot,
-    event: MessageEvent,
     batch: Sequence[MessageEvent],
     *,
     deadline: float | None,
     mode: _ReplyMode,
+    must_reply: bool = False,
 ) -> tuple[str, list[int], bool, MessageSegment | None] | None:
-    allow_silence = _can_ignore_sticker_batch(batch)
-    unavailable = None if allow_silence else (_CHAT_UNAVAILABLE, [], False, None)
+    event = batch[-1]
+    allow_silence = not must_reply and _can_ignore_sticker_batch(batch)
+    fallback = _ADMIN_BUSY_ACK if must_reply else _CHAT_UNAVAILABLE
+    unavailable = None if allow_silence else (fallback, [], False, None)
     if client is None:
         return unavailable
     speak = mode == "voice"
@@ -515,16 +526,13 @@ async def _generate_reply(
 
     auto_voice = mode == "auto_voice"
     try:
-        response = _reply_to_messages(
-            bot, event, batch, allow_sticker=mode == "sticker",
-            auto_voice=auto_voice,
+        timeout = _ADMIN_REPLY_TIMEOUT if must_reply else None
+        if deadline is not None:
+            timeout = _remaining(deadline)
+        text, mentions, sticker = await asyncio.wait_for(
+            _reply_to_messages(bot, event, batch, mode=mode, must_reply=must_reply),
+            timeout=timeout,
         )
-        if deadline is None:
-            text, mentions, sticker = await response
-        else:
-            text, mentions, sticker = await asyncio.wait_for(
-                response, timeout=_remaining(deadline),
-            )
     except VoiceNotUnderstoodError:
         return "这条语音我没听清，可以发文字给我吗？", [], False, None
     except Exception as exc:
@@ -537,7 +545,9 @@ async def _generate_reply(
         text = (text or "").strip()
         speak = speak or (auto_voice and text.startswith(_VOICE_REPLY_PREFIX))
         text = text.removeprefix(_VOICE_REPLY_PREFIX).strip()
-        if is_voice_capability_denial(text) and is_voice_invitation(event.get_plaintext()):
+        if is_voice_capability_denial(text) and is_voice_invitation(
+            event.get_plaintext(),
+        ):
             return VOICE_TEXT_FALLBACK, mentions, False, None
         if text != _NO_REPLY and (
             sticker is not None or text not in {"", _TEXT_BURST_PREFIX}
@@ -810,7 +820,8 @@ async def _reply_directly(
         async with _reply_slot(lock, deadline):
             stage = "生成"
             draft = await _generate_reply(
-                bot, latest, batch, deadline=deadline, mode=mode,
+                bot, batch, deadline=deadline, mode=mode,
+                must_reply=bool(state.get(ADMIN_BUSY_REPLY_KEY)),
             )
             if draft is None:
                 return
@@ -834,7 +845,11 @@ async def handle_chat(bot: Bot, event: MessageEvent, state: T_State) -> None:
         return
     if isinstance(event, PrivateMessageEvent):
         key = f"{event.self_id}:private:{event.user_id}"
-        batch = await _collect_messages(key, event)
+        batch = (
+            [event]
+            if state.get(ADMIN_BUSY_REPLY_KEY)
+            else await _collect_messages(key, event)
+        )
         if batch is not None:
             queue_private_messages(batch)
             await learn_from_admin(batch)

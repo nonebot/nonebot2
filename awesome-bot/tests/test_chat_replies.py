@@ -35,9 +35,11 @@ for name, exports in {
     stub = ModuleType(f"{PACKAGE}.{name}")
     vars(stub).update(exports)
     modules[stub.__name__] = stub
+chat_matcher = Mock()
+chat_matcher.handle.return_value = lambda handler: handler
 with (
     patch.dict(sys.modules, modules),
-    patch("nonebot.on_message"),
+    patch("nonebot.on_message", return_value=chat_matcher),
     patch("nonebot.get_plugin_config", side_effect=lambda model: model()),
 ):
     agent = importlib.import_module(f"{PACKAGE}.agent")
@@ -260,6 +262,34 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         bot.send.assert_awaited_once()
         self.assertEqual(bot.send.await_args.args[1].extract_plain_text(), "第一个呀")
 
+    async def test_busy_admin_gets_a_reply_when_the_model_remains_silent(self) -> None:
+        message = Message(MessageSegment.face(182))
+        event = PrivateMessageEvent.model_construct(
+            self_id=123, user_id=555, message_id=10, time=int(time()),
+            message=message, original_message=message, sub_type="friend",
+        )
+        state = {agent.ADMIN_BUSY_REPLY_KEY: True}
+        bot = Mock(send=AsyncMock())
+        generate = AsyncMock(return_value=("<NO_REPLY>", [], None))
+        with (
+            patch.object(agent, "client", Mock()),
+            patch.object(agent, "_collect_messages", AsyncMock()) as collect,
+            patch.object(agent, "learn_from_admin", AsyncMock()),
+            patch.object(agent, "_reply_to_messages", generate),
+            patch.object(agent, "random", return_value=0.75),
+            patch.object(chat_matcher, "finish", AsyncMock()),
+        ):
+            await agent.handle_chat(bot, event, state)
+
+        collect.assert_not_awaited()
+        generate.assert_awaited_once_with(
+            bot, event, [event], mode="text", must_reply=True,
+        )
+        bot.send.assert_awaited_once()
+        self.assertEqual(
+            bot.send.await_args.args[1].extract_plain_text(), "我在呢，刚看到",
+        )
+
     def test_reaction_requires_stickers_without_mentions(self) -> None:
         self.assertTrue(agent.is_sticker_reaction(Message(MessageSegment.face(182))))
         self.assertFalse(agent.is_sticker_reaction(Message(MessageSegment.image("a.jpg"))))
@@ -318,15 +348,15 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         )
         record = MessageSegment.record("speech-id")
         sticker = MessageSegment.face(182)
-        for draws, draft, expected, allow_sticker, auto_voice in (
-            ([0.5, 0.5], "好呀", [MessageSegment.text("好呀")], False, False),
-            ([0.5, 0.05], "好呀", [MessageSegment.text("好呀"), sticker], True, False),
-            ([0.02], "<VOICE_REPLY>\n好呀", [record], False, True),
+        for draws, draft, expected, mode in (
+            ([0.5, 0.5], "好呀", [MessageSegment.text("好呀")], "text"),
+            ([0.5, 0.05], "好呀", [MessageSegment.text("好呀"), sticker], "sticker"),
+            ([0.02], "<VOICE_REPLY>\n好呀", [record], "auto_voice"),
         ):
             with self.subTest(draws=draws):
                 bot = Mock(send=AsyncMock())
                 generate = AsyncMock(
-                    return_value=(draft, [], sticker if allow_sticker else None),
+                    return_value=(draft, [], sticker if mode == "sticker" else None),
                 )
                 with (
                     patch.object(agent, "client", Mock()),
@@ -340,8 +370,7 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
                     await agent._reply_directly(bot, [event], {}, "private:10")
 
                 generate.assert_awaited_once_with(
-                    bot, event, [event],
-                    allow_sticker=allow_sticker, auto_voice=auto_voice,
+                    bot, event, [event], mode=mode, must_reply=False,
                 )
                 bot.send.assert_awaited_once()
                 self.assertEqual(list(bot.send.await_args.args[1]), expected)

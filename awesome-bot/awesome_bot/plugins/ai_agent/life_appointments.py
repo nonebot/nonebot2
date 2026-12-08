@@ -11,6 +11,8 @@ from nonebot import get_bots, logger, on_message, require
 from nonebot.adapters.onebot.v11 import Bot, PrivateMessageEvent
 from nonebot.adapters.onebot.v11.exception import ActionFailed, NetworkError
 from nonebot.matcher import Matcher
+from nonebot.message import event_preprocessor
+from nonebot.typing import T_State
 
 from .life_routine import (
     Activity,
@@ -19,7 +21,7 @@ from .life_routine import (
     next_free_time,
     personal_plans,
 )
-from .persona_memory import BEIJING_TIME, config
+from .persona_memory import BEIJING_TIME, config, is_admin_private
 
 _DATABASE = (
     Path(__file__).resolve().parents[3] / "data" / "xiaoli-chat-appointments.sqlite3"
@@ -50,6 +52,22 @@ _HOURS_PER_DAY = 24
 _MINUTES_PER_HOUR = 60
 _HOURS_PER_PERIOD = 12
 _REPLY_COOLDOWN = 30
+ADMIN_BUSY_REPLY_KEY = "ai_agent.admin_busy_reply"
+
+
+@event_preprocessor
+async def mark_admin_busy_reply(event: PrivateMessageEvent, state: T_State) -> None:
+    if not config.muse_auto_life_enabled or not is_admin_private(event):
+        return
+    now = datetime.now(BEIJING_TIME)
+    persona = str(event.self_id)
+    try:
+        plans = await asyncio.to_thread(personal_plans, persona, now)
+    except sqlite3.Error as error:
+        logger.warning("小黎的个人安排暂时无法读取 ({})", type(error).__name__)
+        plans = ()
+    if busy_reason(persona, now, plans):
+        state[ADMIN_BUSY_REPLY_KEY] = True
 
 
 def _parse_time(text: str, now: datetime) -> datetime | None:
@@ -174,7 +192,7 @@ def _time_label(when: datetime, now: datetime) -> str:
 
 
 async def appointment_reply(
-    bot: int, person: int, text: str, now: datetime
+    bot: int, person: int, text: str, now: datetime, *, offer_if_busy: bool = True,
 ) -> str | None:
     now_stamp = int(now.timestamp())
     text = text.strip().rstrip("。！!，,？?")
@@ -190,22 +208,29 @@ async def appointment_reply(
     when = _parse_time(time_text, now) if time_text else None
     if command and when is None:
         return "可以发 /约聊 18:30，或者 /约聊 明天晚上八点"
+    if not offer_if_busy and when is None and text not in _CONFIRM:
+        return None
     plans = await asyncio.to_thread(personal_plans, str(bot), now)
     plans = tuple(Activity("忙自己的事", plan.start, plan.end) for plan in plans)
+    appointment = (None, None, None)
+    if when is None:
+        appointment = await asyncio.to_thread(_get_appointment, bot, person)
+        offered_at, offered_for, _ = appointment
+        if (
+            text in _CONFIRM
+            and offered_at is not None
+            and offered_for is not None
+            and now_stamp < offered_for
+            and 0 <= now_stamp - offered_at <= 10 * 60
+        ):
+            when = datetime.fromtimestamp(offered_for, BEIJING_TIME)
     if when is not None:
         return await _confirm_if_free(bot, person, now, when, plans)
-    appointment = await asyncio.to_thread(_get_appointment, bot, person)
-    offered_at, offered_for, _ = appointment
     if (
-        text in _CONFIRM
-        and offered_at is not None
-        and offered_for is not None
-        and now_stamp < offered_for
-        and 0 <= now_stamp - offered_at <= 10 * 60
+        offer_if_busy
+        and _MEAL_QUESTION.fullmatch(text)
+        and busy_reason(str(bot), now, plans)
     ):
-        when = datetime.fromtimestamp(offered_for, BEIJING_TIME)
-        return await _confirm_if_free(bot, person, now, when, plans)
-    if _MEAL_QUESTION.fullmatch(text) and busy_reason(str(bot), now, plans):
         lunch, dinner = meals_for(str(bot), now)
         meal = (
             dinner
@@ -213,7 +238,11 @@ async def appointment_reply(
             else lunch
         )
         return meal.status(now)
-    return await _busy_reply(bot, person, now, plans, appointment)
+    return (
+        await _busy_reply(bot, person, now, plans, appointment)
+        if offer_if_busy
+        else None
+    )
 
 
 async def _confirm_if_free(
@@ -287,6 +316,7 @@ async def _handle_availability(matcher: Matcher, event: PrivateMessageEvent) -> 
             event.user_id,
             event.get_plaintext(),
             datetime.now(BEIJING_TIME),
+            offer_if_busy=not is_admin_private(event),
         )
     except sqlite3.Error as error:
         logger.warning("小黎的约聊暂时不可用 ({})", type(error).__name__)

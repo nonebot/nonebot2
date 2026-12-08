@@ -157,6 +157,7 @@ def build_system_prompt(
         f"{build_persona_context(today, include_background=trusted_private)}\n\n"
         f"当前北京时间是 {beijing_clock_label(timestamp)}。"
         f"当前的小黎角色日程：{work_status(local, include_tasks=trusted_private)}\n"
+        "日程是背景资料。平时直接接对方的话，有人问你在做什么或约时间时才提日程。"
         f"昨天是 {yesterday}，明天是 {tomorrow}。\n"
         "谈现在的日期、星期或时段，以程序给出的当前北京时间为准。"
         "历史消息上的时间是当时的发送时间。回忆过去或读引用时，按对应日期理解。"
@@ -171,7 +172,7 @@ def build_system_prompt(
     if routine_context:
         prompt += (
             f"\n此刻的生活状态\n{routine_context}\n"
-            "有在忙的事时简短回应，空闲时正常聊。只在谈到日程或吃饭时主动用对应细节。"
+            "回答眼前的话题。对方问起忙不忙、在做什么或吃饭时，再用对应的状态。"
             "聊到约时间时请对方给出明确时点，只有程序确认了约聊才承诺到点发消息。"
             "查过书的公开资料就说查过，只有有据可查的经历才说已经做完。"
         )
