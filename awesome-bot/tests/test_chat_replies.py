@@ -193,7 +193,9 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         bot = Bot(Mock(), "123")
         send = AsyncMock()
         pause = AsyncMock()
-        draft = AsyncMock(return_value=(event, "这题我也遇到过。更新之后就好了"))
+        draft = AsyncMock(return_value=group_reply.GroupTopicReply(
+            event, "这题我也遇到过。更新之后就好了", "INTEREST",
+        ))
         topic = Mock(
             collect=AsyncMock(return_value=[event]), events=[], interrupted=False,
         )
@@ -234,7 +236,9 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         )
         bot = Bot(Mock(), "123")
         send = AsyncMock()
-        draft = AsyncMock(return_value=(question, "用文本编辑器就能看"))
+        draft = AsyncMock(return_value=group_reply.GroupTopicReply(
+            question, "用文本编辑器就能看", "INTEREST",
+        ))
         with (
             patch.object(bot, "call_api", send),
             patch.object(agent, "_choose_group_topic_reply", draft),
@@ -247,6 +251,34 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         message = send.await_args.kwargs["message"]
         self.assertEqual(message[0], MessageSegment.reply(question.message_id))
         self.assertEqual(message.extract_plain_text(), "用文本编辑器就能看")
+
+    async def test_group_call_draws_once_after_rechecking_a_busy_batch(self) -> None:
+        message = Message("来冒个泡呗，还有谁在线")
+        event = GroupMessageEvent.model_construct(
+            self_id=123, user_id=555, group_id=20, message_id=10, time=int(time()),
+            message=message, original_message=message,
+        )
+        later = [event.model_copy(update={"message_id": i}) for i in range(11, 18)]
+        for draw, expected_sends in ((0.799, 1), (0.8, 0)):
+            with self.subTest(draw=draw):
+                topic = Mock(
+                    collect=AsyncMock(return_value=[event]), events=later, interrupted=False,
+                    recent_messages=Mock(return_value=later.copy()), followups_only=False,
+                )
+                choose = AsyncMock(return_value=group_reply.GroupTopicReply(
+                    event, "我冒个泡", "GROUP_CALL",
+                ))
+                bot = Mock(send=AsyncMock())
+                with (
+                    patch.object(agent, "_choose_group_topic_reply", choose),
+                    patch.object(agent, "_group_topic_cooldowns", set()),
+                    patch.object(agent, "random", return_value=draw) as probability,
+                    patch.object(agent, "_send_reply", AsyncMock(return_value=False)) as send,
+                ):
+                    await agent._run_group_topic(bot, {}, "123:group:20", topic, 8)
+                self.assertEqual(choose.await_count, 2)
+                probability.assert_called_once()
+                self.assertEqual(send.await_count, expected_sends)
 
     async def test_group_intent_uses_recent_context_and_only_answers_a_valid_target(self) -> None:
         def event(sender: int, number: int, text: str, at: int | None = None) -> GroupMessageEvent:
@@ -280,7 +312,9 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
             history.assert_not_awaited()
             complete.assert_not_awaited()
             result = await agent._choose_group_topic_reply([elsewhere, follow_up], followups_only=True)
-        self.assertEqual(result, (follow_up, "第二种先查引用。"))
+        self.assertEqual(
+            result, group_reply.GroupTopicReply(follow_up, "第二种先查引用。", "FOLLOW_UP"),
+        )
         complete.assert_awaited_once()
         messages = complete.await_args.kwargs["messages"]
         self.assertEqual(messages[1]["role"], "assistant")
@@ -585,6 +619,29 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         self.assertTrue(first_prompt.endswith("你好"))
         optional.assert_not_awaited()
 
+    async def test_group_call_chance_applies_during_recent_conversation(self) -> None:
+        message = Message("都出来聊会儿呗")
+        event = GroupMessageEvent.model_construct(
+            self_id=123, user_id=555, group_id=20, message_id=10, time=int(time()),
+            message=message, original_message=message,
+        )
+        previous = agent._RecentGroupReply(monotonic() + 120, "在吗", "我在呀")
+        answer = AsyncMock(return_value=("<GROUP_CALL>我冒个泡", [], None))
+        with (
+            patch.object(agent, "_reply_to_messages", answer),
+            patch.object(agent, "client", Mock()),
+            patch.object(agent.config, "group_proactive_reply_enabled", new=True),
+            patch.object(agent, "random", side_effect=[0.799, 0.8]),
+        ):
+            first = await agent._generate_reply(
+                Mock(), [event], deadline=None, mode="text", group_turn=previous,
+            )
+            second = await agent._generate_reply(
+                Mock(), [event], deadline=None, mode="text", group_turn=previous,
+            )
+        self.assertEqual(first, ("我冒个泡", [], False, None))
+        self.assertIsNone(second)
+
     def test_group_continuation_uses_the_same_group_and_same_speaker(self) -> None:
         message = Message("你在做什么")
         event = GroupMessageEvent.model_construct(
@@ -664,7 +721,9 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         send = AsyncMock()
         sticker = MessageSegment.image(b"sticker bytes")
         select = AsyncMock(return_value=sticker)
-        choice = AsyncMock(return_value=(event, "好厉害 <STICKER:meme_praise|厉害>"))
+        choice = AsyncMock(return_value=group_reply.GroupTopicReply(
+            event, "好厉害 <STICKER:meme_praise|厉害>", "INTEREST",
+        ))
         topic = Mock(
             collect=AsyncMock(return_value=[event]), events=[], interrupted=False,
             followups_only=False,

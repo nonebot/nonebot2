@@ -4,7 +4,7 @@ import re
 import sqlite3
 from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import asynccontextmanager, contextmanager, suppress
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from random import random
 from time import monotonic, time
 from typing import Literal, cast
@@ -32,15 +32,18 @@ from .group_bridge import install_group_bridge
 from .group_opener import install_group_openers
 from .group_people import GroupPeople, named_addressee, names_in_text, normalize_name
 from .group_reply import (
+    GROUP_CALL_INTENT,
     GROUP_TOPIC_PROMPT,
     MENTION_TOOL,
     MENTION_TOOL_NAME,
     GroupAudience,
     GroupTopic,
+    GroupTopicReply,
     group_call_only,
     group_message_audience,
     group_message_text,
     mentions_bot,
+    mentions_everyone,
     parse_topic_reply,
     reply_segments,
     resolve_mention,
@@ -120,6 +123,8 @@ _recent_group_replies: dict[tuple[int, int, int], _RecentGroupReply] = {}
 _QUIET_WINDOW = 0.8
 _NO_REPLY = "<NO_REPLY>"
 _CONTINUE_GROUP_TURN = "<CONTINUE>"
+_GROUP_CALL_PREFIX = "<GROUP_CALL>"
+_GROUP_CALL_REPLY_CHANCE = 0.8
 _VOICE_REPLY_PREFIX = "<VOICE_REPLY>"
 _TEXT_BURST_PREFIX = "<QQ_SPLIT>"
 _ASK_CALLER_PREFIX = "<ASK_CALLER>"
@@ -212,10 +217,7 @@ def _remember_group_recipient(event: GroupMessageEvent, reply: str) -> None:
 async def close_previous_group_turn(event: GroupMessageEvent) -> None:
     if _recent_group_reply(event) is None or _group_audience(event) != "other":
         return
-    if any(
-        segment.type == "at" and segment.data.get("qq") == "all"
-        for segment in event.original_message
-    ):
+    if mentions_everyone(event):
         return
     _recent_group_replies.pop((event.self_id, event.group_id, event.user_id), None)
 
@@ -583,12 +585,14 @@ async def _reply_to_messages(
         prompt += f"\n\n本条群消息的发送者是{target}。"
         if group_turn is not None:
             prompt += (
-                "\n当前任务是判断群友有没有在继续和你聊，然后决定是否发言。"
+                "\n当前任务是判断群友在和谁说话，然后决定是否发言。"
                 "判断的是最新一句。上一轮对话是线索，不能证明对方每句话都对你说。"
                 "你刚应声之后紧接着的寒暄、承接上一轮的追问或回应，即使省略称呼也能接。"
                 "转向别人、面向全群的通知、没有指向你的新话题，都不属于续聊。"
-                f"只有确认对方在和你续聊，且适合回答时，首行写 {_CONTINUE_GROUP_TURN}，"
-                f"换行写准备发的话。其他情况只写 {_NO_REPLY}，也别调用工具。"
+                f"确认对方在继续跟你聊时，首行写 {_CONTINUE_GROUP_TURN}。"
+                f"如果对方在邀请全群，按以下定义判断，成立时首行写 {_GROUP_CALL_PREFIX}。"
+                f"\n{GROUP_CALL_INTENT}\n"
+                f"选好首行后，换行写准备发的话。其余情况只写 {_NO_REPLY}，也别调用工具。"
             )
         else:
             prompt += (
@@ -676,10 +680,17 @@ async def _generate_reply(
     else:
         text = (text or "").strip()
         if group_turn is not None:
-            decision, _, content = text.partition("\n")
-            if decision.rstrip() != _CONTINUE_GROUP_TURN:
+            if text.startswith(_GROUP_CALL_PREFIX):
+                if (
+                    not config.group_proactive_reply_enabled
+                    or random() >= _GROUP_CALL_REPLY_CHANCE
+                ):
+                    return None
+                text = text.removeprefix(_GROUP_CALL_PREFIX).lstrip()
+            elif text.startswith(_CONTINUE_GROUP_TURN):
+                text = text.removeprefix(_CONTINUE_GROUP_TURN).lstrip()
+            else:
                 return None
-            text = content.strip()
         speak = speak or (auto_voice and text.startswith(_VOICE_REPLY_PREFIX))
         text = text.removeprefix(_VOICE_REPLY_PREFIX).strip()
         if is_voice_capability_denial(text) and is_voice_invitation(
@@ -813,7 +824,7 @@ async def _send_reply(
 
 async def _choose_group_topic_reply(
     batch: Sequence[GroupMessageEvent], *, followups_only: bool = False,
-) -> tuple[GroupMessageEvent, str] | None:
+) -> GroupTopicReply | None:
     model = client
     if model is None:
         return None
@@ -881,11 +892,10 @@ async def _choose_group_topic_reply(
     )
     if selected is None:
         return None
-    target, text = selected
-    caption, sticker_id, _ = split_group_sticker(text)
+    caption, sticker_id, _ = split_group_sticker(selected.text)
     if sticker_id is not None and sticker_id in catalog:
-        return target, text
-    return (target, caption) if caption else None
+        return selected
+    return replace(selected, text=caption) if caption else None
 
 
 async def _run_group_topic(
@@ -907,10 +917,10 @@ async def _run_group_topic(
             if len(topic.events) >= _TOPIC_RECHECK_MESSAGES:
                 recent = topic.recent_messages()
                 if selected and all(
-                    item.message_id != selected[0].message_id for item in recent
+                    item.message_id != selected.event.message_id for item in recent
                 ):
                     # 刷屏时仍可选回原问题，也可以根据后续对话放弃回复。
-                    recent.insert(0, selected[0])
+                    recent.insert(0, selected.event)
                 selected = await asyncio.wait_for(
                     _choose_group_topic_reply(
                         recent, followups_only=topic.followups_only,
@@ -919,12 +929,14 @@ async def _run_group_topic(
                 )
             if selected is None or topic.interrupted or _group_requests.get(key):
                 return
-            event, text = selected
+            event = selected.event
             deadline = min(deadline, _group_deadline(event, budget))
             if not _remaining(deadline):
                 return
+            if selected.intent == "GROUP_CALL" and random() >= _GROUP_CALL_REPLY_CHANCE:
+                return
             topic.sending = True
-            text, sticker_id, caption = split_group_sticker(text)
+            text, sticker_id, caption = split_group_sticker(selected.text)
             sticker = None
             if sticker_id is not None:
                 with suppress(asyncio.TimeoutError):

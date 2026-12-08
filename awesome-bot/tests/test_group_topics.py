@@ -59,7 +59,7 @@ class TopicReplyTests(TestCase):
                 allowed={1},
                 followups=set(),
             ),
-            (second, "这题我遇到过。"),
+            group_reply.GroupTopicReply(second, "这题我遇到过。", "INTEREST"),
         )
         for text in (
             "你好",
@@ -91,7 +91,7 @@ class TopicReplyTests(TestCase):
                 followups={0},
                 followups_only=True,
             ),
-            (event, "第二种可以先看引用。"),
+            group_reply.GroupTopicReply(event, "第二种可以先看引用。", "FOLLOW_UP"),
         )
         self.assertIsNone(
             group_reply.parse_topic_reply(
@@ -100,6 +100,23 @@ class TopicReplyTests(TestCase):
                 allowed={0},
                 followups={0},
                 followups_only=True,
+            )
+        )
+
+    def test_group_call_preserves_its_intent_for_an_eligible_target(self) -> None:
+        text = Message("你们怎么都潜水啦")
+        call = GroupMessageEvent.model_construct(message_id=10, original_message=text)
+        broadcast = call.model_copy(update={
+            "original_message": MessageSegment.at("all") + text,
+        })
+        reply = "<JOIN:GROUP_CALL:1>我在呢"
+        self.assertEqual(
+            group_reply.parse_topic_reply(reply, [call], allowed={0}, followups=set()),
+            group_reply.GroupTopicReply(call, "我在呢", "GROUP_CALL"),
+        )
+        self.assertIsNone(
+            group_reply.parse_topic_reply(
+                reply, [broadcast], allowed={0}, followups=set(),
             )
         )
 
