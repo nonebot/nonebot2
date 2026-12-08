@@ -61,6 +61,7 @@ from .persona_memory import config as persona_config
 from .personality import learn_from_admin, load_personality
 from .poke import install_poke_handlers
 from .prompts import beijing_datetime, build_system_prompt
+from .qq_transport import send_chat_message
 from .sticker_vision import describe_sticker
 from .stickers import (
     STICKER_TOOL_NAME,
@@ -719,12 +720,14 @@ async def _send_reply(
                 event, state,
             )
         try:
-            await bot.send(event, message, **options)
+            delivered = await send_chat_message(bot, event, message, **options)
         except ActionFailed:
             if not is_voice:
                 raise
             logger.warning("NapCat 拒绝发送语音，改用文字回复")
         else:
+            if not delivered:
+                break
             if not sent and isinstance(event, GroupMessageEvent):
                 _remember_group_recipient(event)
             sent = True
@@ -941,11 +944,11 @@ async def _ask_group_caller(
         if not remaining:
             raise asyncio.TimeoutError
         options["_timeout"] = remaining
-    await bot.send(
-        event, Message(MessageSegment.text(text)),
+    if await send_chat_message(
+        bot, event, Message(MessageSegment.text(text)),
         at_sender=event.anonymous is None, **options,
-    )
-    _remember_group_recipient(event)
+    ):
+        _remember_group_recipient(event)
 
 
 async def _reply_directly(
