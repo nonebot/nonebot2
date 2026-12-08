@@ -66,7 +66,7 @@ xvfb-run -a "$HOME/Napcat/opt/QQ/qq" --no-sandbox
 
 | 功能 | 默认模型 | QQ 用法 |
 | --- | --- | --- |
-| 聊天、记忆提炼、看图和表情包 | `MiniMax-M3.1-Flash` | 发送消息或图片 |
+| 聊天、记忆提炼、看图和表情包 | `MiniMax-M3`（思考关闭） | 发送消息或图片 |
 | 语音转文字 | `asr-1.0` | 发送 QQ 语音 |
 | 语音合成 | `speech-2.8-turbo` | `/语音 讲个短故事` |
 | 生成图片 | `MiniMax-H3-Image` | `/生图 一只坐在窗边的橘猫` |

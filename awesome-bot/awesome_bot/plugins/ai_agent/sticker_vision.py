@@ -143,7 +143,11 @@ async def _describe(bot: Bot, segment: MessageSegment, base_url: str, api_key: s
         config.minimax_chat_model if config.minimax_enabled else config.sticker_vision_model
     )
     reasoning = reasoning_options(model)
-    limits = {"max_completion_tokens": 512} if reasoning else {"max_tokens": 120}
+    limits = {"max_tokens": 120}
+    if reasoning:
+        limits = {
+            "max_completion_tokens": 512 if "reasoning_effort" in reasoning else 120
+        }
     async with AsyncOpenAI(
         base_url=base_url, api_key=api_key, timeout=config.sticker_vision_timeout_seconds,
         max_retries=0,

@@ -11,7 +11,7 @@ class MiniMaxConfig(BaseModel):
         "https://api.minimax.cn"
     )
     minimax_api_key: SecretStr = SecretStr("")
-    minimax_chat_model: str = "MiniMax-M3.1-Flash"
+    minimax_chat_model: str = "MiniMax-M3"
     minimax_stt_model: str = "asr-1.0"
     minimax_tts_model: str = "speech-2.8-turbo"
     minimax_tts_voice: str = "Chinese (Mandarin)_Warm_Girl"
@@ -23,7 +23,9 @@ class MiniMaxConfig(BaseModel):
         return {"Authorization": f"Bearer {self.minimax_api_key.get_secret_value()}"}
 
 
-def reasoning_options(model: str) -> dict[str, str] | None:
+def reasoning_options(model: str) -> dict[str, str | dict[str, str]] | None:
+    if model == "MiniMax-M3":
+        return {"thinking": {"type": "disabled"}}
     if model == "MiniMax-M3.1-Flash":
         return {"reasoning_effort": "low"}
     return None
