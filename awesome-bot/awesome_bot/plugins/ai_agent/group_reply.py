@@ -54,6 +54,8 @@ ABOUT_ME：当前公开话题确实在问你的看法、能力或可公开的个
 INTEREST：群友在公开求助或交流，话题符合你的兴趣或擅长的领域，你能给一条具体补充。
 可公开的兴趣包括 Agent 开发、后端技术、画画、书法和舞蹈。
 只有关键词重合时保持安静。
+称呼候选来自本群聊天证据和名片。多人共用一个称呼时，结合回复目标和对话推断，疑义时旁听。
+群名片、网名和外号用来识别对话对象。按已知称呼接话，勿把显示名认作真实姓名。
 一条消息可能同时 @ 别人和向全群求助。有明确的接话位置时再回应，别代替被问的人回答。
 群友在彼此对话、只发了表情或寒暄、已有回答，或话题已转走时，保持安静。
 群友追问私事、问的是别的机器人、无法确认指向或需要查资料时，保持安静。
@@ -186,14 +188,21 @@ def group_call_only(event: GroupMessageEvent) -> bool:
     return remaining != text or mentions_bot(event)
 
 
-def group_message_audience(event: GroupMessageEvent) -> GroupAudience:
+def group_message_audience(
+    event: GroupMessageEvent,
+    *,
+    named_targets: set[int] | None = None,
+) -> GroupAudience:
     replying_to_bot = event.reply and event.reply.sender.user_id == event.self_id
-    if mentions_bot(event) or replying_to_bot:
+    if mentions_bot(event) or replying_to_bot or named_targets == {event.self_id}:
         return "direct"
     text = event.get_plaintext().strip()
     spoken = _QUOTED_TEXT.sub("", text)
-    if group_call_only(event) or (
-        _NAME_CALL.search(spoken) and not _NAME_TOPIC.match(spoken)
+    if named_targets and event.self_id not in named_targets:
+        return "mixed" if _OPEN_ADDRESS.search(spoken) else "other"
+    if named_targets is None and (
+        group_call_only(event)
+        or (_NAME_CALL.search(spoken) and not _NAME_TOPIC.match(spoken))
     ):
         return "direct"
     if event.reply or any(segment.type == "at" for segment in event.original_message):
@@ -240,6 +249,8 @@ async def resolve_mention(
     bot: Bot,
     event: GroupMessageEvent,
     target: object,
+    *,
+    aliases: set[int] | None = None,
 ) -> dict[str, str | int]:
     if not isinstance(target, str) or not target.strip():
         return {"status": "invalid", "detail": "请提供 QQ 号、群名片或昵称。"}
@@ -254,6 +265,7 @@ async def resolve_mention(
 
     by_id = target.isascii() and target.isdecimal()
     matches = set()
+    learned = aliases or set()
     for member in members:
         if not isinstance(member, dict):
             continue
@@ -264,7 +276,7 @@ async def resolve_mention(
             str(member.get("card") or "").strip().casefold(),
             str(member.get("nickname") or "").strip().casefold(),
         }
-        if target == qq or (not by_id and target in names):
+        if target == qq or (not by_id and (target in names or int(qq) in learned)):
             matches.add(int(qq))
 
     if len(matches) == 1:

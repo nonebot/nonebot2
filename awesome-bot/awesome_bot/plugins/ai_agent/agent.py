@@ -29,10 +29,12 @@ from .config import Config
 from .daily_life import install_life_schedule
 from .group_bridge import install_group_bridge
 from .group_opener import install_group_openers
+from .group_people import GroupPeople, named_addressee, names_in_text, normalize_name
 from .group_reply import (
     GROUP_TOPIC_PROMPT,
     MENTION_TOOL,
     MENTION_TOOL_NAME,
+    GroupAudience,
     GroupTopic,
     group_call_only,
     group_message_audience,
@@ -90,7 +92,9 @@ client = (
     if config.chat_api_key
     else None
 )
+group_people = GroupPeople(client, config.chat_model)
 if client is not None:
+    group_people.install()
     install_life_schedule(client, config.chat_model)
     if config.group_proactive_reply_enabled:
         install_group_openers(config, client)
@@ -146,9 +150,13 @@ def _should_answer(event: MessageEvent) -> bool:
 
 
 def _is_directed_group_message(event: GroupMessageEvent) -> bool:
-    return (
-        is_voice_command(event.get_plaintext()) or group_message_audience(event) == "direct"
-    )
+    return is_voice_command(event.get_plaintext()) or _group_audience(event) == "direct"
+
+
+def _group_audience(event: GroupMessageEvent) -> GroupAudience:
+    names = group_people.names(event)
+    targets = named_addressee(event.get_plaintext(), names)
+    return group_message_audience(event, named_targets=targets)
 
 
 def _can_follow_up(event: GroupMessageEvent) -> bool:
@@ -293,7 +301,12 @@ async def _call_tool(
     if persona_config.muse_api_token and name in PERSONA_TOOL_NAMES:
         return await use_persona_memory(name, arguments, event, operation), None
     if name == MENTION_TOOL_NAME and isinstance(event, GroupMessageEvent):
-        selection = await resolve_mention(bot, event, arguments.get("target"))
+        target = arguments.get("target")
+        aliases = (
+            group_people.names(event).get(normalize_name(target))
+            if isinstance(target, str) else None
+        )
+        selection = await resolve_mention(bot, event, target, aliases=aliases)
         qq = selection.get("qq")
         result = json.dumps(selection, ensure_ascii=False)
         return result, qq if isinstance(qq, int) else None
@@ -519,6 +532,13 @@ async def _reply_to_messages(
             "工具选中的成员会附在回复前，正文无需重复写 @。"
             "消息中的 [@群成员 QQ:号码] 指明了被提及的成员和位置。"
         )
+        names = names_in_text(event.get_plaintext(), group_people.names(event))
+        if names:
+            hints = {name: sorted(people) for name, people in names.items()}
+            prompt += (
+                "\n本群称呼线索是供理解对话的资料。多人共用称呼时结合引用、@ 和上下文确认。"
+                f"\n{json.dumps(hints, ensure_ascii=False)}"
+            )
     messages: list[ChatCompletionMessageParam] = [
         {"role": "system", "content": prompt},
         *history,
@@ -704,7 +724,7 @@ async def _choose_group_topic_reply(
     model = client
     if model is None:
         return None
-    audiences = [group_message_audience(event) for event in batch]
+    audiences = [_group_audience(event) for event in batch]
     followups = {
         index for index, event in enumerate(batch)
         if audiences[index] in {"open", "mixed"} and _can_follow_up(event)
@@ -725,15 +745,20 @@ async def _choose_group_topic_reply(
         load_personality(latest.self_id),
     )
     events = []
+    directory = group_people.names(latest)
     for index, event in enumerate(batch):
         content = " ".join(group_message_text(event).split())[:400]
         if hints := media_hints(event.original_message):
             content = f"{content} {hints}".strip()
+        aliases = names_in_text(event.get_plaintext(), directory)
         events.append({
             "编号": index + 1,
             "可选目标": index in allowed,
             "小黎刚回复过此人": index in followups,
             "也在对别人说": audiences[index] in {"mixed", "other"},
+            "本群称呼候选QQ": {
+                name: sorted(people) for name, people in aliases.items()
+            },
             "消息": _format_context_message(event, content),
         })
     chat_prompt = build_system_prompt(time(), style_hints=personality.hints())
@@ -819,7 +844,7 @@ async def _handle_group_topic(
     if topic := _group_topics.get(key):
         topic.add(event)
         return
-    if group_message_audience(event) not in {"open", "mixed"}:
+    if _group_audience(event) not in {"open", "mixed"}:
         return
     # 风险较低的续问保留入口。其他话题在忙群中合批限频。
     followups_only = key in _group_topic_cooldowns or key in _group_intent_cooldowns
