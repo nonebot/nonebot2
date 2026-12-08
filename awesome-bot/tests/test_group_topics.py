@@ -49,12 +49,12 @@ class TopicBatchTests(IsolatedAsyncioTestCase):
 
 class TopicReplyTests(TestCase):
     def test_requires_a_valid_candidate_and_explicit_join(self) -> None:
-        first = GroupMessageEvent.model_construct(message_id=10)
-        second = GroupMessageEvent.model_construct(message_id=11)
+        first = GroupMessageEvent.model_construct(self_id=123, message_id=10)
+        second = GroupMessageEvent.model_construct(self_id=123, message_id=11)
         candidates = [first, second]
         self.assertEqual(
             group_reply.parse_topic_reply(
-                "<JOIN:INTEREST:2> 这题我遇到过。",
+                "<JOIN:INTEREST:2:PUBLIC> 这题我遇到过。",
                 candidates,
                 allowed={1},
                 followups=set(),
@@ -64,12 +64,14 @@ class TopicReplyTests(TestCase):
         for text in (
             "你好",
             "<NO_REPLY>",
-            "<JOIN:INTEREST:0> 哈哈",
-            "<JOIN:INTEREST:3> 哈哈",
-            "<JOIN:INTEREST:2>",
-            "<JOIN:INTEREST:1> 别人的对话",
-            "<JOIN:FOLLOW_UP:2> 这个人刚没跟我聊",
-            "<JOIN:OTHER:2> 未知意图",
+            "<JOIN:INTEREST:0:PUBLIC> 哈哈",
+            "<JOIN:INTEREST:3:PUBLIC> 哈哈",
+            "<JOIN:INTEREST:2:PUBLIC>",
+            "<JOIN:INTEREST:1:PUBLIC> 别人的对话",
+            "<JOIN:FOLLOW_UP:2:123> 这个人刚没跟我聊",
+            "<JOIN:ABOUT_ME:2:888> 这句是在跟另一个人聊",
+            "<JOIN:INTEREST:2> 还没判断在跟谁说",
+            "<JOIN:OTHER:2:PUBLIC> 未知意图",
         ):
             with self.subTest(text=text):
                 self.assertIsNone(
@@ -82,10 +84,10 @@ class TopicReplyTests(TestCase):
                 )
 
     def test_only_real_followups_bypass_the_topic_cooldown(self) -> None:
-        event = GroupMessageEvent.model_construct(message_id=10)
+        event = GroupMessageEvent.model_construct(self_id=123, message_id=10)
         self.assertEqual(
             group_reply.parse_topic_reply(
-                "<JOIN:FOLLOW_UP:1> 第二种可以先看引用。",
+                "<JOIN:FOLLOW_UP:1:123> 第二种可以先看引用。",
                 [event],
                 allowed={0},
                 followups={0},
@@ -95,7 +97,7 @@ class TopicReplyTests(TestCase):
         )
         self.assertIsNone(
             group_reply.parse_topic_reply(
-                "<JOIN:ABOUT_ME:1> 这是我的资料助手。",
+                "<JOIN:ABOUT_ME:1:PUBLIC> 这是我的资料助手。",
                 [event],
                 allowed={0},
                 followups={0},
@@ -109,7 +111,7 @@ class TopicReplyTests(TestCase):
         broadcast = call.model_copy(update={
             "original_message": MessageSegment.at("all") + text,
         })
-        reply = "<JOIN:GROUP_CALL:1>我在呢"
+        reply = "<JOIN:GROUP_CALL:1:PUBLIC>我在呢"
         self.assertEqual(
             group_reply.parse_topic_reply(reply, [call], allowed={0}, followups=set()),
             group_reply.GroupTopicReply(call, "我在呢", "GROUP_CALL"),

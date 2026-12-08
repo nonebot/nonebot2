@@ -211,6 +211,22 @@ class MessageTests(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(len(history[0]['content']), 50)
         self.assertEqual(len(row['text_content']), 200)
 
+    async def test_group_history_preserves_explicit_recipients_and_reply_links(self):
+        storage.api.get_recent_messages.return_value = [
+            dict(user_id='111', sender={'nickname': '小明'}, time=1,
+                 message_id=71, text_content='你怎么看', direction='incoming',
+                 message=[{'type': 'at', 'data': {'qq': '222'}}],
+                 reply_to_message_id=None),
+            dict(user_id='333', sender={'nickname': '小红'}, time=2,
+                 message_id=72, text_content='我觉得可以', direction='incoming',
+                 message=[], reply_to_message_id=71),
+        ]
+        history = await memory.load_history(event('group', sender=111), 30, 1_000)
+
+        self.assertIn('"@对象QQ": ["222"]', history[0]['content'])
+        self.assertIn('"消息ID": 71', history[0]['content'])
+        self.assertIn('"引用消息ID": 71', history[1]['content'])
+
 
 if __name__ == '__main__':
     unittest.main()

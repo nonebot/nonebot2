@@ -48,6 +48,7 @@ from .group_reply import (
     reply_segments,
     resolve_mention,
     should_quote_group_reply,
+    track_group_addressee,
 )
 from .image_ocr import attached_images, collect_image_text
 from .life_appointments import ADMIN_BUSY_REPLY_KEY, FOCUS_WINDOW_KEY, URGENT_CALL_KEY
@@ -215,11 +216,10 @@ def _remember_group_recipient(event: GroupMessageEvent, reply: str) -> None:
 
 @event_preprocessor
 async def close_previous_group_turn(event: GroupMessageEvent) -> None:
-    if _recent_group_reply(event) is None or _group_audience(event) != "other":
-        return
-    if mentions_everyone(event):
-        return
-    _recent_group_replies.pop((event.self_id, event.group_id, event.user_id), None)
+    audience = _group_audience(event)
+    track_group_addressee(event, audience)
+    if audience == "other" and not mentions_everyone(event):
+        _recent_group_replies.pop((event.self_id, event.group_id, event.user_id), None)
 
 
 def _remaining(deadline: float) -> float:
@@ -587,6 +587,7 @@ async def _reply_to_messages(
             prompt += (
                 "\n当前任务是判断群友在和谁说话，然后决定是否发言。"
                 "判断的是最新一句。上一轮对话是线索，不能证明对方每句话都对你说。"
+                "把最近几句连起来看，优先用明确 @、引用和发言顺序确定正在接谁的话。"
                 "你刚应声之后紧接着的寒暄、承接上一轮的追问或回应，即使省略称呼也能接。"
                 "转向别人、面向全群的通知、没有指向你的新话题，都不属于续聊。"
                 f"确认对方在继续跟你聊时，首行写 {_CONTINUE_GROUP_TURN}。"
@@ -857,6 +858,14 @@ async def _choose_group_topic_reply(
         aliases = names_in_text(event.get_plaintext(), directory)
         events.append({
             "编号": index + 1,
+            "消息ID": event.message_id,
+            "发送者QQ": event.user_id if event.anonymous is None else None,
+            "@对象QQ": [
+                str(segment.data.get("qq", ""))
+                for segment in event.original_message if segment.type == "at"
+            ],
+            "引用消息ID": event.reply.message_id if event.reply else None,
+            "引用对象QQ": event.reply.sender.user_id if event.reply else None,
             "可选目标": index in allowed,
             "小黎刚回复过此人": index in followups,
             "也在对别人说": audiences[index] in {"mixed", "other"},
@@ -866,7 +875,7 @@ async def _choose_group_topic_reply(
             "消息": _format_context_message(event, content),
         })
     chat_prompt = build_system_prompt(time(), style_hints=personality.hints())
-    prompt = f"{chat_prompt}\n\n{GROUP_TOPIC_PROMPT}"
+    prompt = f"{chat_prompt}\n\n你在本群的 QQ 是 {latest.self_id}。\n{GROUP_TOPIC_PROMPT}"
     if followups_only:
         prompt += "\n这批只判断对你上一条回复的续问，可用原因只有 FOLLOW_UP。"
     catalog = sticker_catalog(event=latest) if random() < config.chat_sticker_chance else {}

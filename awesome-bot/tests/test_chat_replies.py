@@ -291,7 +291,7 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
 
         elsewhere = event(777, 10, "你把日志发我看看", at=999)
         follow_up = event(555, 11, "那第二种呢")
-        reply = "<JOIN:FOLLOW_UP:2> 第二种先查引用。"
+        reply = "<JOIN:FOLLOW_UP:2:123> 第二种先查引用。"
         complete = AsyncMock(return_value=SimpleNamespace(
             choices=[SimpleNamespace(message=SimpleNamespace(content=reply))],
         ))
@@ -320,8 +320,80 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         self.assertEqual(messages[1]["role"], "assistant")
         first, second = json.loads(messages[-1]["content"])
         self.assertFalse(first["可选目标"])
+        self.assertEqual(first["@对象QQ"], ["999"])
+        self.assertEqual(second["发送者QQ"], 555)
+        self.assertEqual(second["@对象QQ"], [])
         self.assertTrue(second["可选目标"])
         self.assertTrue(second["小黎刚回复过此人"])
+
+    async def test_untagged_reply_stays_in_the_exchange_with_other_members(self) -> None:
+        now = int(time())
+
+        def event(
+            number: int, sender: int, text: str, at: int | None = None,
+        ) -> GroupMessageEvent:
+            message = Message(text)
+            return GroupMessageEvent.model_construct(
+                self_id=123, group_id=20, user_id=sender, message_id=number, time=now,
+                message=message,
+                original_message=MessageSegment.at(at) + message if at else message,
+            )
+
+        addressed_elsewhere = event(1, 555, "你刚才怎么看的", at=777)
+        other_member_answers = event(2, 888, "我觉得这个没问题")
+        continuation = event(3, 555, "这句是跟刚才那位说的")
+        new_public_question = event(4, 555, "大家觉得可以怎么验证？")
+        direct_question = event(5, 555, "来帮我看一下", at=123)
+        with (
+            patch.object(group_reply, "_other_addressees", group_reply.OrderedDict()),
+            patch.object(group_reply, "_other_followups", group_reply.OrderedDict()),
+            patch.object(agent, "_recent_group_replies", {}),
+            patch.object(agent, "client", Mock()),
+            patch.object(agent.config, "group_proactive_reply_enabled", new=True),
+            patch.object(agent, "_run_group_topic", new_callable=AsyncMock) as decide,
+            patch.object(agent, "_reply_directly", new_callable=AsyncMock) as direct,
+        ):
+            for item in (addressed_elsewhere, other_member_answers, continuation):
+                await agent.close_previous_group_turn(item)
+            self.assertEqual(agent._group_audience(continuation), "other")
+            await agent.handle_chat(Mock(), continuation, {})
+            decide.assert_not_awaited()
+            direct.assert_not_awaited()
+
+            await agent.close_previous_group_turn(new_public_question)
+            self.assertEqual(agent._group_audience(new_public_question), "open")
+            self.assertEqual(agent._group_audience(continuation), "other")
+            self.assertTrue(agent._is_directed_group_message(direct_question))
+
+    async def test_untagged_context_rejects_an_answer_addressed_to_someone_else(self) -> None:
+        batch = []
+        for index, (sender, text) in enumerate((
+            (555, "这个问题怎么验证"),
+            (777, "覆盖这两个用例就行"),
+            (555, "第二个用例怎么写"),
+        ), start=1):
+            message = Message(text)
+            batch.append(GroupMessageEvent.model_construct(
+                self_id=123, group_id=20, user_id=sender, message_id=index,
+                time=int(time()), message=message, original_message=message,
+            ))
+        complete = AsyncMock(return_value=SimpleNamespace(choices=[SimpleNamespace(
+            message=SimpleNamespace(content="<JOIN:ABOUT_ME:3:777> 我来写。"),
+        )]))
+        model = Mock()
+        model.with_options.return_value.chat.completions.create = complete
+        with (
+            patch.object(agent, "client", model),
+            patch.object(agent, "load_history", AsyncMock(return_value=[])),
+            patch.object(agent, "load_personality", AsyncMock(return_value=Mock(hints=tuple))),
+            patch.object(agent, "_format_context_message", side_effect=lambda _, text: text),
+            patch.object(agent, "random", return_value=0.99),
+        ):
+            self.assertIsNone(await agent._choose_group_topic_reply(batch))
+
+        supplied = json.loads(complete.await_args.kwargs["messages"][-1]["content"])
+        self.assertEqual([item["发送者QQ"] for item in supplied], [555, 777, 555])
+        self.assertTrue(all(not item["@对象QQ"] for item in supplied))
 
     async def test_a_group_cooldown_still_allows_the_same_person_to_follow_up(self) -> None:
         message = Message("那第二种呢")

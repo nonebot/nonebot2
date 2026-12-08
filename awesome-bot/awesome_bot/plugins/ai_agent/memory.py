@@ -61,12 +61,30 @@ async def load_conversation_history(
     )
     return format_history(
         rows, self_id=self_id, max_chars=max_chars, batch_message_ids=batch_message_ids,
+        include_group_addressing=message_type == "group",
     )
+
+
+def _group_addressing(row: dict, segments: list[dict]) -> str:
+    metadata = {}
+    if (message_id := row.get("message_id")) is not None:
+        metadata["消息ID"] = message_id
+    if (reply_id := row.get("reply_to_message_id")) is not None:
+        metadata["引用消息ID"] = reply_id
+    targets = [
+        str(segment["data"]["qq"])
+        for segment in segments
+        if segment["type"] == "at" and (segment.get("data") or {}).get("qq")
+    ]
+    if targets:
+        metadata["@对象QQ"] = targets
+    return json.dumps(metadata, ensure_ascii=False) if metadata else ""
 
 
 def format_history(
     rows: list[dict], *, self_id: str, max_chars: int,
     batch_message_ids: Collection[int] = (),
+    include_group_addressing: bool = False,
 ) -> list[ChatCompletionMessageParam]:
     # 保留最近内容，限制模型输入体积；完整原文仍然保留在数据库。
     history: list[ChatCompletionMessageParam] = []
@@ -94,6 +112,8 @@ def format_history(
             content = " ".join(f"[{seg['type']}]" for seg in segments if seg["type"] != "text")
         if not content:
             continue
+        if include_group_addressing and (addressing := _group_addressing(row, segments)):
+            content = f"{addressing} {content}"
         outgoing = row["direction"] == "outgoing" and str(row["user_id"]) == self_id
         if not outgoing:
             content = format_user_message(
