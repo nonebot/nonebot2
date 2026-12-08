@@ -152,7 +152,6 @@ _SENTENCE_BREAK = re.compile(
 )
 _OPTIONAL_GROUP_REPLY_SECONDS = 8.0
 _GROUP_TOPIC_VISION_SECONDS = 2.0
-_TOPIC_RECHECK_MESSAGES = 6
 _GROUP_INTENT_PAUSE_SECONDS = 4.0
 _GROUP_FOLLOWUP_SECONDS = 120.0
 _GROUP_TURN_CHARACTERS = 240
@@ -950,12 +949,13 @@ async def _run_group_topic(
             )
             if topic.interrupted or _group_requests.get(key):
                 return
-            if len(topic.events) >= _TOPIC_RECHECK_MESSAGES:
+            if selected is not None and topic.events:
                 recent = topic.recent_messages()
-                if selected and all(
+                last_checked = topic.events[-1].message_id
+                if all(
                     item.message_id != selected.event.message_id for item in recent
                 ):
-                    # 刷屏时仍可选回原问题，也可以根据后续对话放弃回复。
+                    # Include the original message so new turns can confirm or supersede it.
                     recent.insert(0, selected.event)
                 selected = await asyncio.wait_for(
                     _choose_group_topic_reply(
@@ -963,6 +963,8 @@ async def _run_group_topic(
                     ),
                     timeout=_remaining(deadline),
                 )
+                if topic.events and topic.events[-1].message_id != last_checked:
+                    return
             if selected is None or topic.interrupted or _group_requests.get(key):
                 return
             event = selected.event

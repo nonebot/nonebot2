@@ -252,6 +252,38 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         self.assertEqual(message[0], MessageSegment.reply(question.message_id))
         self.assertEqual(message.extract_plain_text(), "用文本编辑器就能看")
 
+    async def test_group_reply_is_rechecked_after_a_single_new_answer(self) -> None:
+        question = GroupMessageEvent.model_construct(
+            self_id=123, group_id=20, user_id=555, message_id=10, time=int(time()),
+            message=Message("各位，这个权限从哪开"),
+            original_message=Message("各位，这个权限从哪开"),
+        )
+        answer = question.model_copy(update={
+            "user_id": 777, "message_id": 11,
+            "message": Message("管理面板里能开"),
+            "original_message": Message("管理面板里能开"),
+        })
+        topic = group_reply.GroupTopic()
+        bot = Mock()
+
+        async def decide(_bot, batch, **_kwargs):
+            if answer in batch:
+                return None
+            topic.add(answer)
+            return group_reply.GroupTopicReply(question, "去管理面板看看", "INTEREST")
+
+        with (
+            patch.object(topic, "collect", AsyncMock(return_value=[question])),
+            patch.object(agent, "_choose_group_topic_reply", AsyncMock(side_effect=decide))
+            as choose,
+            patch.object(agent, "_send_reply", AsyncMock()) as send,
+        ):
+            await agent._run_group_topic(bot, {}, "123:group:20", topic, 8)
+
+        self.assertEqual(choose.await_args.args, (bot, [question, answer]))
+        self.assertEqual(choose.await_count, 2)
+        send.assert_not_awaited()
+
     async def test_group_call_draws_once_after_rechecking_a_busy_batch(self) -> None:
         message = Message("来冒个泡呗，还有谁在线")
         event = GroupMessageEvent.model_construct(
