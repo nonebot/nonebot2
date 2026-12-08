@@ -10,6 +10,7 @@ from types import ModuleType
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
 
+import av
 from nonebot.adapters.onebot.v11 import Message, MessageSegment, PrivateMessageEvent
 from PIL import Image
 
@@ -54,7 +55,7 @@ class StickerVisionTests(IsolatedAsyncioTestCase):
             Image.new("RGB", (8, 8), "red").save(path)
             bot = Mock(get_image=AsyncMock(return_value={"file": str(path)}))
             image = MessageSegment("image", {"file": "opaque.gif"})
-            self.assertEqual(await vision._read_qq_image(bot, image), path.read_bytes())
+            self.assertEqual(await vision._read_qq_media(bot, image), path.read_bytes())
 
     async def test_market_stickers_can_fetch_image_using_emoji_id(self) -> None:
         emoji_id = "0123456789abcdef" * 2
@@ -63,7 +64,7 @@ class StickerVisionTests(IsolatedAsyncioTestCase):
         with patch.object(
             vision, "_download", AsyncMock(return_value=b"GIF89a"),
         ) as read:
-            self.assertEqual(await vision._read_qq_image(bot, image), b"GIF89a")
+            self.assertEqual(await vision._read_qq_media(bot, image), b"GIF89a")
         self.assertTrue(read.await_args.args[0].endswith(f"/01/{emoji_id}/raw300.gif"))
         bot.get_image.assert_not_awaited()
 
@@ -74,3 +75,48 @@ class StickerVisionTests(IsolatedAsyncioTestCase):
             reply=Mock(message=Message(image)),
         )
         self.assertEqual(stickers.visual_segments(event), [image])
+
+    async def test_native_face_id_loads_pixels_from_the_configured_assets(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            for number, color in ((17, "green"), (604, "blue")):
+                path = root / f"{number}.png"
+                Image.new("RGB", (16, 16), color).save(path)
+                with patch.object(vision.config, "qq_face_asset_dir", new=directory):
+                    data = await vision._read_qq_media(
+                        Mock(), MessageSegment.face(number),
+                    )
+                self.assertEqual(data, path.read_bytes())
+
+    def test_video_frames_come_from_different_times_in_the_clip(self) -> None:
+        colors = [(255, 0, 0), (0, 255, 0), (0, 0, 255)]
+        with BytesIO() as output:
+            with av.open(output, "w", format="mp4") as video:
+                stream = video.add_stream("mpeg4", rate=5)
+                stream.width = stream.height = 64
+                stream.pix_fmt = "yuv420p"
+                for color in colors:
+                    for _ in range(5):
+                        image = Image.new("RGB", (64, 64), color)
+                        for packet in stream.encode(av.VideoFrame.from_image(image)):
+                            video.mux(packet)
+                for packet in stream.encode():
+                    video.mux(packet)
+            urls = vision._video_urls(output.getvalue())
+        dominant_channels = []
+        for url in urls:
+            with Image.open(BytesIO(b64decode(url.split(",", 1)[1]))) as frame:
+                pixel = frame.getpixel((32, 32))
+                dominant_channels.append(pixel.index(max(pixel)))
+        self.assertEqual(dominant_channels[0], 0)
+        self.assertIn(1, dominant_channels)
+        self.assertEqual(dominant_channels[-1], 2)
+
+    async def test_video_uses_the_napcat_file_api(self) -> None:
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "clip.mp4"
+            path.write_bytes(b"test clip")
+            bot = Mock(get_file=AsyncMock(return_value={"file": str(path)}))
+            clip = MessageSegment("video", {"file_id": "clip.mp4"})
+            self.assertEqual(await vision._read_qq_media(bot, clip), b"test clip")
+        self.assertEqual(bot.get_file.await_args.kwargs["file"], "clip.mp4")

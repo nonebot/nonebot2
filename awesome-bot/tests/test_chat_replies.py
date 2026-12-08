@@ -415,6 +415,45 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         bot.send.assert_awaited_once()
         self.assertEqual(bot.send.await_args.args[1].extract_plain_text(), "第一个呀")
 
+    async def test_vision_description_of_native_face_reaches_the_agent(self) -> None:
+        face = MessageSegment("face", {"id": "53", "raw": {"faceText": None}})
+        question = Message("这个表情包什么意思")
+        message = face + question
+        event = PrivateMessageEvent.model_construct(
+            self_id=123, user_id=555, message_id=10, time=int(time()),
+            message=message, original_message=message, sub_type="friend",
+        )
+        quoted = event.model_copy(update={
+            "message": question,
+            "original_message": question,
+            "reply": SimpleNamespace(message=Message(face)),
+        })
+        answer = AsyncMock(return_value=("这是蛋糕，常用来庆生", [], None))
+        visual = AsyncMock(return_value="画面是一块插着蜡烛的粉色蛋糕")
+        personality = Mock(hints=Mock(return_value=()))
+        with (
+            patch.object(agent, "_answer", answer),
+            patch.object(agent, "load_history", AsyncMock(return_value=[])),
+            patch.object(agent, "load_personality", AsyncMock(return_value=personality)),
+            patch.object(agent, "is_admin_private", return_value=False),
+            patch.object(
+                agent, "_format_context_message", side_effect=lambda _, text: text,
+            ),
+            patch.object(agent, "describe_sticker", visual),
+        ):
+            for current in (event, quoted):
+                await agent._reply_to_messages(
+                    Mock(), current, [current], mode="text", must_reply=False,
+                )
+
+        self.assertEqual(visual.await_count, 2)
+        for call in visual.await_args_list:
+            self.assertEqual(call.args[1], face)
+        self.assertEqual(answer.await_count, 2)
+        for call in answer.await_args_list:
+            self.assertIn("画面是一块插着蜡烛的粉色蛋糕", call.args[1][-1]["content"])
+            self.assertIn("这个表情包什么意思", call.args[1][-1]["content"])
+
     async def test_busy_admin_gets_a_reply_when_the_model_remains_silent(self) -> None:
         message = Message(MessageSegment.face(182))
         event = PrivateMessageEvent.model_construct(

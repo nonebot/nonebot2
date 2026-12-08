@@ -5,6 +5,7 @@ description = "awesome-bot"
 readme = "README.md"
 requires-python = ">=3.10, <4.0"
 dependencies = [
+    "av>=16",
     "chromadb==1.5.9",
     "databases[aiomysql,aiosqlite,asyncpg]>=0.9.0",
     "elasticsearch[async]>=9.5.1",

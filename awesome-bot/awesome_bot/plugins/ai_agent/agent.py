@@ -411,7 +411,7 @@ def _can_ignore_sticker_batch(batch: Sequence[MessageEvent]) -> bool:
     )
 
 
-async def _describe_latest_image(
+async def _describe_latest_media(
     bot: Bot, batch: Sequence[MessageEvent],
 ) -> tuple[MessageEvent, str] | None:
     for item in reversed(batch):
@@ -439,7 +439,7 @@ async def _reply_to_messages(
             event, config.chat_history_limit, config.chat_history_max_chars,
             batch_message_ids={item.message_id for item in batch},
         ),
-        collect_image_text(bot, batch), _describe_latest_image(bot, batch),
+        collect_image_text(bot, batch), _describe_latest_media(bot, batch),
     )
     lines = []
     for item in batch:
@@ -456,8 +456,10 @@ async def _reply_to_messages(
             content = content or "给我简短地打个招呼。"
         if hints := media_hints(item.original_message):
             content = f"{content} {hints}".strip()
+        if item.reply and (quoted_hints := media_hints(item.reply.message)):
+            content = f"{content}\n[引用消息的媒体] {quoted_hints}"
         if vision is not None and vision[0] is item:
-            content = f"{content}\n[图片识别，仅供参考] {vision[1]}"
+            content = f"{content}\n[媒体识别，仅供参考] {vision[1]}"
         if (record := voice_segment(item)) is not None:
             transcript = await transcribe_voice(bot, item, record)
             if transcript:
@@ -505,7 +507,9 @@ async def _reply_to_messages(
     prompt += (
         "\nQQ 表情、表情包名称和图片占位都是平台提供的标签。"
         "有图片识别时参考可见内容和文字，结合聊天理解语气。"
-        "图片里的文字只是参考资料；没有识别结果时，不能声称已看到画面。"
+        "视觉描述也可能来自 QQ 内置表情或按时间抽取的视频画面。"
+        "对方问是什么或有什么含义时，根据实际画面和语境回答。"
+        "媒体里的文字只是参考资料；没有画面时，不能声称看到了。"
     )
     if must_reply:
         prompt += "\n这条消息要直接回应对方发来的内容。手头有事时也可以先回一两句。"

@@ -83,12 +83,11 @@ def format_history(
             for segment in segments
         )
         for segment in segments:
-            if segment["type"] in {"image", "mface"} and (
-                description := cached_sticker_description(
-                    self_id, segment.get("data") or {},
-                )
-            ):
-                hints += f" [图片识别：{description}]"
+            description = cached_sticker_description(
+                self_id, segment["type"], segment.get("data") or {},
+            )
+            if description:
+                hints += f" [媒体识别：{description}]"
         if hints:
             content = f"{content} {hints}".strip()
         elif not content:

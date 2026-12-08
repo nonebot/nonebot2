@@ -25,16 +25,16 @@ if TYPE_CHECKING:
 
 STICKER_TOOL_NAME = "select_sticker"
 Sticker = int | Path | MemeSticker
-# QQ 表情 ID 按当前 Windows NapCat 的表情表核对。
-_FACES = {
-    9: "大哭", 13: "呲牙", 14: "微笑", 20: "偷笑", 99: "鼓掌",
-    106: "委屈", 182: "笑哭", 201: "点赞", 222: "抱抱", 264: "捂脸", 319: "比心",
+# Labels for the small selection of QQ reactions offered by the sending tool.
+_SEND_FACE_LABELS = {
+    99: "鼓掌", 182: "笑哭", 201: "点赞", 222: "抱抱", 264: "捂脸", 319: "比心",
 }
-_BUILTIN = (99, 182, 201, 222, 264, 319)
 _DIRECTORY = Path(__file__).resolve().parents[3] / "data" / "stickers"
 _EXTENSIONS = {".png", ".gif", ".jpg", ".jpeg", ".webp"}
 _SAFE_NAME = re.compile(r"[\w-]{1,32}")
 _MEDIA_ID = re.compile(r"[A-Za-z0-9_.+=-]{1,512}")
+_FACE_ID = re.compile(r"[0-9]{1,6}")
+_VISUAL_TYPES = frozenset({"image", "mface", "face", "video"})
 _MAX_LOCAL_STICKERS = 24
 _MAX_BYTES = 3 * 1024 * 1024
 _DESCRIPTION_CACHE_SIZE = 128
@@ -83,30 +83,40 @@ def _summary(data: dict) -> str:
 def visual_segments(event: MessageEvent) -> list[MessageSegment]:
     images = [
         segment for segment in event.original_message
-        if segment.type in {"image", "mface"}
+        if segment.type in _VISUAL_TYPES
     ]
     if images or event.reply is None:
         return images
     return [
-        segment for segment in event.reply.message if segment.type in {"image", "mface"}
+        segment for segment in event.reply.message if segment.type in _VISUAL_TYPES
     ]
 
 
-def _media_key(self_id: str, data: dict) -> tuple[str, str] | None:
+def native_face_id(data: dict) -> str | None:
+    number = str(data.get("id", ""))
+    return number if _FACE_ID.fullmatch(number) else None
+
+
+def _media_key(self_id: str, kind: str, data: dict) -> tuple[str, str] | None:
+    if kind == "face":
+        number = native_face_id(data)
+        return (self_id, f"face:{number}") if number is not None else None
     for field in ("file_id", "emoji_id", "file"):
         identifier = data.get(field)
         if isinstance(identifier, str) and _MEDIA_ID.fullmatch(identifier):
-            return self_id, identifier
+            return self_id, f"{kind}:{identifier}"
     return None
 
 
-def cached_sticker_description(self_id: str, data: dict) -> str | None:
-    key = _media_key(self_id, data)
+def cached_sticker_description(self_id: str, kind: str, data: dict) -> str | None:
+    key = _media_key(self_id, kind, data)
     return _recent_descriptions.get(key) if key is not None else None
 
 
-def remember_sticker_description(self_id: str, data: dict, description: str) -> None:
-    if key := _media_key(self_id, data):
+def remember_sticker_description(
+    self_id: str, kind: str, data: dict, description: str,
+) -> None:
+    if key := _media_key(self_id, kind, data):
         _recent_descriptions[key] = description
         if len(_recent_descriptions) > _DESCRIPTION_CACHE_SIZE:
             _recent_descriptions.popitem(last=False)
@@ -122,9 +132,9 @@ def split_group_sticker(text: str) -> tuple[str, str | None, str | None]:
 def media_hint(kind: str, data: dict) -> str:
     """从 OneBot 元数据取标签，普通图片没有视觉描述。"""
     if kind == "face":
-        raw = str(data.get("id", ""))
-        label = _FACES.get(int(raw)) if re.fullmatch(r"[0-9]{1,6}", raw) else None
-        return f"[QQ表情：{label}]" if label else "[QQ表情]"
+        return "[QQ表情]"
+    if kind == "video":
+        return "[视频]"
     if kind not in {"mface", "image"}:
         return ""
     summary = _summary(data)
@@ -140,7 +150,7 @@ def media_hints(segments: Sequence[MessageSegment]) -> str:
 def sticker_catalog(
     directory: Path = _DIRECTORY, *, event: MessageEvent | None = None,
 ) -> dict[str, Sticker]:
-    catalog: dict[str, Sticker] = {f"qq_{face}": face for face in _BUILTIN}
+    catalog: dict[str, Sticker] = {f"qq_{face}": face for face in _SEND_FACE_LABELS}
     if event is not None:
         catalog.update(meme_stickers(event))
     max_size = len(catalog) + _MAX_LOCAL_STICKERS
@@ -168,7 +178,7 @@ def sticker_tool(catalog: dict[str, Sticker]) -> ChatCompletionToolUnionParam:
     labels = []
     for key, value in catalog.items():
         if isinstance(value, int):
-            labels.append(f"{key}（{_FACES[value]}）")
+            labels.append(f"{key}（{_SEND_FACE_LABELS[value]}）")
         elif isinstance(value, MemeSticker):
             labels.append(f"{key}（现场制作，{value.label}）")
         else:
