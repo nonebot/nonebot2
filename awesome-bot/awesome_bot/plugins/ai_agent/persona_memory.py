@@ -7,15 +7,16 @@ from typing import Any
 
 import httpx
 from nonebot import get_plugin_config, logger
-from nonebot.adapters.onebot.v11 import GroupMessageEvent, MessageEvent
+from nonebot.adapters.onebot.v11 import MessageEvent, PrivateMessageEvent
 from openai.types.chat import ChatCompletionToolUnionParam
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class MuseConfig(BaseModel):
     muse_api_url: str = "http://127.0.0.1:8000"
     muse_api_token: str = ""
     muse_auto_life_enabled: bool = True
+    xiaoli_trusted_qq_users: set[str] = Field(default_factory=set)
 
 
 config = get_plugin_config(MuseConfig)
@@ -72,21 +73,28 @@ PERSONA_TOOLS: list[ChatCompletionToolUnionParam] = [
 ]
 
 
+def can_share_personal_details(event: MessageEvent) -> bool:
+    return (
+        isinstance(event, PrivateMessageEvent)
+        and event.sub_type == "friend"
+        and str(event.user_id) in config.xiaoli_trusted_qq_users
+    )
+
+
 async def use_persona_memory(
     name: str,
     arguments: dict[str, Any],
     event: MessageEvent,
     operation: str,
 ) -> str:
+    if name not in PERSONA_TOOL_NAMES or not can_share_personal_details(event):
+        return '{"status":"unavailable"}'
     if name == "recall_life":
         suffix = "/search"
         payload = arguments
     else:
         suffix = ""
-        target = (
-            event.group_id if isinstance(event, GroupMessageEvent) else event.user_id
-        )
-        source = f"{event.message_type}:{target}:{event.time}:{event.message_id}"
+        source = f"{event.message_type}:{event.user_id}:{event.time}:{event.message_id}"
         event_day = datetime.fromtimestamp(event.time, BEIJING_TIME).date()
         payload = {
             **arguments,

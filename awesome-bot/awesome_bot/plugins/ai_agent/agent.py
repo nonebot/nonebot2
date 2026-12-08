@@ -36,7 +36,12 @@ from .image_ocr import attached_images, collect_image_text
 from .long_term import queue_private_messages
 from .memory import format_user_message, load_history
 from .minimax import reasoning_options
-from .persona_memory import PERSONA_TOOL_NAMES, PERSONA_TOOLS, use_persona_memory
+from .persona_memory import (
+    PERSONA_TOOL_NAMES,
+    PERSONA_TOOLS,
+    can_share_personal_details,
+    use_persona_memory,
+)
 from .persona_memory import config as persona_config
 from .prompts import build_system_prompt
 from .sticker_vision import describe_sticker
@@ -183,7 +188,9 @@ async def _answer(
 ) -> tuple[str | None, list[int], MessageSegment | None]:
     if client is None:
         return None, [], None
-    persona_enabled = bool(persona_config.muse_api_token)
+    persona_enabled = (
+        bool(persona_config.muse_api_token) and can_share_personal_details(event)
+    )
     tools = list(TOOLS)
     if persona_enabled:
         tools.extend(PERSONA_TOOLS)
@@ -314,7 +321,8 @@ async def _reply_to_messages(
         raise VoiceNotUnderstoodError
 
     prompt = build_system_prompt(
-        event.time, life_memory=bool(persona_config.muse_api_token),
+        event.time, trusted_private=can_share_personal_details(event),
+        life_memory=bool(persona_config.muse_api_token),
     )
     if must_reply and any(attached_images(item) for item in batch):
         prompt += (

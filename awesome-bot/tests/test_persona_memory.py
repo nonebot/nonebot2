@@ -8,7 +8,7 @@ from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
 
 import httpx
-from nonebot.adapters.onebot.v11 import PrivateMessageEvent
+from nonebot.adapters.onebot.v11 import GroupMessageEvent, PrivateMessageEvent
 
 MODULE = (
     Path(__file__).resolve().parents[1]
@@ -30,10 +30,12 @@ class PersonaMemoryTests(IsolatedAsyncioTestCase):
             time=1796630400,
             message_id=34,
             message_type="private",
+            sub_type="friend",
         )
         other = event.model_copy(update={"user_id": 552, "message_id": 35})
         settings = SimpleNamespace(
-            muse_api_token="test", muse_api_url="http://muse.local"
+            muse_api_token="test", muse_api_url="http://muse.local",
+            xiaoli_trusted_qq_users={"551", "552"},
         )
         actual_client = httpx.AsyncClient
 
@@ -65,3 +67,37 @@ class PersonaMemoryTests(IsolatedAsyncioTestCase):
         self.assertEqual(requests[0], requests[1])
         self.assertEqual(requests[0][0], "/v1/personas/xiaoli/1001/memories")
         self.assertEqual(requests[2], (requests[0][0] + "/search", {"query": "烧饼"}))
+
+    async def test_life_tools_require_verified_friend_in_private_chat(self) -> None:
+        settings = SimpleNamespace(xiaoli_trusted_qq_users={"551"})
+        with patch("nonebot.get_plugin_config", return_value=settings):
+            namespace = run_path(str(MODULE))
+
+        trusted = PrivateMessageEvent.model_construct(user_id=551, sub_type="friend")
+        lookalike = trusted.model_copy(update={"user_id": 552})
+        temporary = trusted.model_copy(update={"sub_type": "group"})
+        group = GroupMessageEvent.model_construct(user_id=551, sub_type="normal")
+        self.assertTrue(namespace["can_share_personal_details"](trusted))
+
+        with patch("httpx.AsyncClient") as http:
+            for event in (lookalike, temporary, group):
+                self.assertFalse(namespace["can_share_personal_details"](event))
+                for tool in ("recall_life", "remember_life"):
+                    result = await namespace["use_persona_memory"](
+                        tool, {}, event, "0:0"
+                    )
+                    self.assertEqual(json.loads(result), {"status": "unavailable"})
+            http.assert_not_called()
+
+    def test_public_prompt_excludes_private_background_and_life_tools(self) -> None:
+        prompts = run_path(str(MODULE.with_name("prompts.py")))
+        build_prompt = prompts["build_system_prompt"]
+        public = build_prompt(1796630400, life_memory=True)
+        trusted = build_prompt(1796630400, trusted_private=True, life_memory=True)
+
+        self.assertIn("当前是公开范围", public)
+        self.assertNotIn("上海", public)
+        self.assertNotIn("recall_life", public)
+        self.assertIn("住上海", trusted)
+        self.assertIn("recall_life", trusted)
+        self.assertNotIn("2004-03-09", trusted)

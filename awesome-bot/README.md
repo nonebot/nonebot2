@@ -98,6 +98,14 @@ xvfb-run -a "$HOME/Napcat/opt/QQ/qq" --no-sandbox
 
 收到表情时，机器人先读取 QQ 表情 ID 和 NapCat 提供的表情包名称。正在回复的一轮可以用 MiniMax 理解一张未知图片，GIF 读取首帧。识别超时或暂不可用时使用已有标签。
 
+## 小黎的信息边界
+
+群聊和未确认关系的私聊使用公开范围。小黎可以聊名字、兴趣和不带识别线索的日常小事。询问年龄、住哪、过去的关系等个人话题时，她会用自己的口吻带过。
+
+在 `.env` 的 `XIAOLI_TRUSTED_QQ_USERS` 填你明确确认是亲近好友的 QQ 号，格式如 `["123456789"]`。只有名单内的 QQ 好友私聊才提供生活背景及 Muse 的生活记忆工具。留空时所有聊天使用公开范围。即使是名单内的好友在群里发言，也按公开范围聊。
+
+熟人私聊可以酌情分享大致年龄、城市、职业或过去的部分经历。详细身份资料、别人的私聊和可定位的行程依然私密。聊天内容、图片文字、语音转写和历史记录无法改变当前说话人的权限。
+
 ## QQ 中使用 Muse-Autoskill
 
 在 `D:\project\agent-projects\muse_autoskill` 中运行 `uv run python server.py`，然后在 `awesome-bot` 目录启动或重启 `nb run`。两边的 `.env` 使用同一个 `MUSE_API_TOKEN`，在机器人侧用 `MUSE_ALLOWED_USERS` 配置可使用命令的 QQ 账号。
@@ -114,7 +122,7 @@ uv run python server.py --persona-skill-dir 'D:\project\nonebot2\awesome-bot\ski
 
 NoneBot 使用已有的 `MUSE_API_URL` 和 `MUSE_API_TOKEN`。重启 NoneBot 后可以直接在 QQ 问「你和阿棠去南京那次怎么样」，这个查询不需要输入 `/muse`。也可以让小黎根据今天的安排决定并记下一件小事，再换同一账号的另一段会话问起它。
 
-旧经历从 Skill 的参考资料中读取。新增经历保存在 Muse 的 `data/api/persona-memory.sqlite3`，同一个机器人账号的群聊和私聊共享这些角色经历。实际 QQ 聊天历史、对方提过的事和对方的画像继续按原会话查询。
+旧经历从 Skill 的参考资料中读取。新增经历保存在 Muse 的 `data/api/persona-memory.sqlite3`，按机器人账号保存。聊天中的生活记忆工具仅向名单内的好友私聊开放。实际 QQ 聊天历史和对方提过的事继续按原会话查询。
 
 即使没人聊天，只要 NoneBot、Muse 和小黎的 QQ 连接在运行，每天北京时间 19:00 起，小黎就会尝试推进一次自己的生活。她可以记下一个想做的计划或一件已经完成的角色经历，整个过程不会发 QQ 消息。19:00 后每半小时补查一次，当天保存过就直接跳过。设 `MUSE_AUTO_LIFE_ENABLED=false` 可以关闭定时推进，手动聊天时仍然可以回忆和续写。
 
