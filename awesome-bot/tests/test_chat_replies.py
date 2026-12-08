@@ -178,13 +178,50 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
 
     def test_short_reply_parts_respect_one_line_and_numbered_steps(self) -> None:
         for text in (
-            "在呢，咋啦", "1. 打开设置\n2. 点退出", "读到「好久不见，你好吗」",
+            "在呢，咋啦",
+            "1. 打开设置\n2. 点退出",
+            "读到「好久不见，你好吗」",
+            "收到！😄",
         ):
             with self.subTest(text=text):
-                self.assertEqual(agent._text_reply_parts(text), (text, [text]))
+                self.assertEqual(agent._text_reply_parts(text), (text, [text], False))
         text = "你这也太拼了，先吃点东西吧"
         self.assertEqual(
-            agent._text_reply_parts(text), (text, ["你这也太拼了", "先吃点东西吧"]),
+            agent._text_reply_parts(text),
+            (text, ["你这也太拼了", "先吃点东西吧"], True),
+        )
+
+    async def test_group_finishes_a_reply_after_the_first_send_deadline(self) -> None:
+        parts = [
+            "我刚看到你说「终于忙完啦！」。",
+            "今天也太拼了。",
+            "先吃点东西吧。",
+            "明天再看也来得及",
+        ]
+        event = GroupMessageEvent.model_construct(
+            self_id=123, user_id=555, group_id=20, message_id=10, time=int(time()),
+        )
+        bot = Bot(Mock(), "123")
+        send = AsyncMock()
+        with (
+            patch.object(bot, "call_api", send),
+            patch.object(agent, "random", return_value=0.01) as draw,
+            patch.object(agent, "_remaining", side_effect=[0.1] + [0.0] * 6),
+            patch.object(agent.asyncio, "sleep", AsyncMock()),
+        ):
+            messages = await agent._reply_messages(
+                "".join(parts), [], speak=False, voice_requested=False, deadline=1.0,
+            )
+            await agent._send_reply(bot, event, {}, messages, 1.0)
+
+        draw.assert_not_called()
+        calls = send.await_args_list
+        self.assertEqual([call.args for call in calls], [("send_msg",)] * len(parts))
+        self.assertEqual(
+            [call.kwargs["message"].extract_plain_text() for call in calls], parts,
+        )
+        self.assertEqual(
+            [call.kwargs["_timeout"] for call in calls], [0.1, 2.0, 2.0, 2.0],
         )
 
     async def test_only_sticker_reactions_can_go_unanswered(self) -> None:

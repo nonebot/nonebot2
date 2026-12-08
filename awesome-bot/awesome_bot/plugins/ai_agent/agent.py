@@ -96,19 +96,26 @@ _QUIET_WINDOW = 0.8
 _NO_REPLY = "<NO_REPLY>"
 _VOICE_REPLY_PREFIX = "<VOICE_REPLY>"
 _TEXT_BURST_PREFIX = "<QQ_SPLIT>"
-_MAX_TEXT_BURST_MESSAGES = 3
-_MAX_SHORT_REPLY_CHARACTERS = 96
+_MAX_SHORT_REPLY_CHARACTERS = 180
 _MIN_COMMA_PART_LENGTH = 4
+_COMMA_MERGE_PARTS = 2
 _SINGLE_MESSAGE_CHANCE = 0.5
 _TYPING_CHARACTERS_PER_SECOND = 7.5
 _GROUP_SEND_RESERVE_SECONDS = 1.0
+_GROUP_FOLLOWUP_SEND_TIMEOUT = 2.0
 _FORMATTED_REPLY = re.compile(
-    r"""[`\[\]{}<>"“”「」『』《》]"""
+    r"[`{}<>]|\[[^\]\n]+\]\("
     r"|https?://|www\."
-    r"|^\s*(?:[-*+>#]|\d+[.、)）]|[一二三四五六七八九十]+、|第[一二三四五六七八九十\d]+步)",
+    r"|^[ \t]*(?:[-*+>#]|\d+[.、)）]|[一二三四五六七八九十]+、"
+    r"|第[一二三四五六七八九十\d]+步)",
     re.IGNORECASE | re.MULTILINE,
 )
-_SENTENCE_BREAK = re.compile(r"(?<=[。！？!?])(?=\s*[^。！？!?\s])")
+_INLINE_QUOTE = re.compile(
+    r"""“[^”]*”|「[^」]*」|『[^』]*』|《[^》]*》|"[^"]*"|（[^）]*）|\([^)]*\)""",
+)
+_SENTENCE_BREAK = re.compile(
+    r"\r?\n+|(?<=[。！？!?])(?=[ \t]*[\w\x00])|(?<=\.)(?=[ \t]*[\u3400-\u9fff])",
+)
 _OPTIONAL_GROUP_REPLY_SECONDS = 8.0
 _TOPIC_RECHECK_MESSAGES = 6
 _CHAT_UNAVAILABLE = "聊天暂时出了点问题，等会儿再试试"
@@ -519,21 +526,38 @@ async def _generate_reply(
     return unavailable
 
 
-def _text_reply_parts(text: str) -> tuple[str, list[str]]:
+def _text_reply_parts(text: str) -> tuple[str, list[str], bool]:
     header, _, body = text.partition("\n")
     if header.rstrip() == _TEXT_BURST_PREFIX:
         text = body.strip()
     if len(text) > _MAX_SHORT_REPLY_CHARACTERS or _FORMATTED_REPLY.search(text):
-        return text, [text]
+        return text, [text], False
 
-    parts = [line.strip() for line in text.splitlines() if line.strip()]
-    if len(parts) == 1:
-        parts = [sentence.strip() for sentence in _SENTENCE_BREAK.split(parts[0])]
-    if len(parts) == 1 and parts[0].count("，") == 1:
-        clauses = [clause.strip() for clause in parts[0].split("，")]
-        if min(map(len, clauses)) >= _MIN_COMMA_PART_LENGTH:
-            parts = clauses
-    return text, parts if 1 < len(parts) <= _MAX_TEXT_BURST_MESSAGES else [text]
+    # 保持原文索引，划分句子时跳过引号和括号里的标点。
+    masked = _INLINE_QUOTE.sub(lambda match: "\0" * len(match[0]), text)
+    parts = []
+    start = 0
+    for boundary in _SENTENCE_BREAK.finditer(masked):
+        if part := text[start:boundary.start()].strip():
+            parts.append(part)
+        start = boundary.end()
+    if tail := text[start:].strip():
+        parts.append(tail)
+    if len(parts) > 1:
+        return text, parts, False
+
+    parts = []
+    start = 0
+    for comma in re.finditer("，", masked):
+        before = text[start:comma.start()].strip()
+        after = text[comma.end():].strip()
+        if min(len(before), len(after)) >= _MIN_COMMA_PART_LENGTH:
+            parts.append(before)
+            start = comma.end()
+    if not parts:
+        return text, [text], False
+    parts.append(text[start:].strip())
+    return text, parts, len(parts) == _COMMA_MERGE_PARTS
 
 
 async def _reply_messages(
@@ -546,7 +570,7 @@ async def _reply_messages(
     sticker: MessageSegment | None = None,
 ) -> list[Message]:
     messages = []
-    text, parts = _text_reply_parts(text)
+    text, parts, may_merge = _text_reply_parts(text)
     if speak and sticker is None:
         # 给群聊发送预留时间，合成服务超时后仍可回文字。
         timeout = None if deadline is None else _remaining(deadline) - 1
@@ -556,7 +580,7 @@ async def _reply_messages(
             fallback = "我这会儿先打字哈\n"
             text = fallback + text
             parts[0] = fallback + parts[0]
-    if len(parts) > 1 and random() < _SINGLE_MESSAGE_CHANCE:
+    if may_merge and random() < _SINGLE_MESSAGE_CHANCE:
         parts = [text]
     if sticker is not None and not parts[0]:
         return [reply_segments(sticker, mentions)]
@@ -593,9 +617,11 @@ async def _send_reply(
         options = {}
         if deadline is not None:
             remaining = _remaining(deadline)
-            if not remaining:
+            if not sent and not remaining:
                 raise asyncio.TimeoutError
-            options["_timeout"] = remaining
+            options["_timeout"] = (
+                max(remaining, _GROUP_FOLLOWUP_SEND_TIMEOUT) if sent else remaining
+            )
         if isinstance(event, GroupMessageEvent):
             options["reply_message"] = not sent and should_quote_group_reply(
                 event, state,
