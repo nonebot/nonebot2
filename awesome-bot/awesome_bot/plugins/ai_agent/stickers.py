@@ -152,7 +152,7 @@ def media_hint(kind: str, data: dict) -> str:
     summary = _summary(data)
     if is_sticker(kind, data):
         return f"[表情包：{summary}]" if summary else "[表情包]"
-    return "[图片，内容未知]"
+    return "[图片]"
 
 
 def media_hints(segments: Sequence[MessageSegment]) -> str:

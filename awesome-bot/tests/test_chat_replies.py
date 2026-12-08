@@ -7,7 +7,7 @@ from pathlib import Path
 from time import monotonic, time
 from types import ModuleType, SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock, Mock, patch
+from unittest.mock import ANY, AsyncMock, Mock, patch
 
 from nonebot.adapters.onebot.v11 import (
     Bot,
@@ -648,6 +648,104 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         self.assertIn(description, answer.await_args_list[0].args[1][-1]["content"])
         self.assertNotIn(description, answer.await_args_list[1].args[1][-1]["content"])
 
+    async def test_meme_reply_is_checked_and_completed_before_sending(self) -> None:
+        image = MessageSegment.image("https://example.test/cat.png")
+        original = Message(image) + MessageSegment.at(123)
+        event = GroupMessageEvent.model_construct(
+            self_id=123, user_id=555, group_id=20, message_id=10, time=int(time()),
+            message=Message(image), original_message=original,
+        )
+        final = "你也太会挑表情包了，这张猫猫和你一样可爱"
+        complete = AsyncMock(side_effect=[
+            SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+                content="<ASK_CALLER>这只猫的眼神都在等夸了，你找我什么事？", tool_calls=[],
+            ))]),
+            SimpleNamespace(choices=[SimpleNamespace(
+                message=SimpleNamespace(content=f"<GOAL>给发图人一句夸奖\n<FINAL>{final}"),
+                finish_reason="stop",
+            )]),
+        ])
+        model = Mock()
+        model.with_options.return_value.chat.completions.create = complete
+        bot = Mock(send=AsyncMock())
+        with (
+            patch.object(agent, "client", model),
+            patch.object(agent, "load_history", AsyncMock(return_value=[])),
+            patch.object(
+                agent, "load_personality", AsyncMock(return_value=Mock(hints=tuple)),
+            ),
+            patch.object(agent, "_format_context_message", side_effect=lambda _, text: text),
+            patch.object(agent, "_describe_latest_media", AsyncMock(return_value=(
+                event, "猫躺着望向镜头，配字是等待被夸",
+            ))),
+            patch.object(agent, "collect_image_text", AsyncMock(return_value={})),
+            patch.object(agent, "_choose_reply_mode", return_value="text"),
+            patch.object(agent, "random", return_value=0.1),
+            patch.object(agent.chat, "finish", new=AsyncMock()),
+        ):
+            await agent.handle_chat(bot, event, {})
+
+        draft, review = complete.await_args_list
+        self.assertIn("等待被夸", draft.kwargs["messages"][-1]["content"])
+        self.assertIn("QQ 555", review.kwargs["messages"][0]["content"])
+        self.assertIn("这只猫的眼神都在等夸了", review.kwargs["messages"][-1]["content"])
+        self.assertNotIn("tools", review.kwargs)
+        bot.send.assert_awaited_once()
+        self.assertEqual(bot.send.await_args.args[1].extract_plain_text(), final)
+
+    async def test_reply_review_does_not_use_the_time_reserved_for_sending(self) -> None:
+        model = Mock()
+        messages = [{"role": "system", "content": "你是小黎"}]
+        with patch.object(agent, "client", model):
+            final = await agent._review_reply(
+                Mock(), messages, "先把这句发出去", has_sticker=False, mentions=[], deadline=0,
+            )
+        self.assertEqual(final, "先把这句发出去")
+        model.with_options.assert_not_called()
+
+    async def test_reply_review_can_correct_a_claim_after_a_failed_tool(self) -> None:
+        message = Message("帮我艾特小林")
+        event = GroupMessageEvent.model_construct(
+            self_id=123, user_id=555, group_id=20, message_id=10, time=int(time()),
+            message=message, original_message=MessageSegment.at(123) + message,
+        )
+        call = SimpleNamespace(
+            type="function", id="find-small-lin",
+            function=SimpleNamespace(name=agent.MENTION_TOOL_NAME, arguments='{"target":"小林"}'),
+        )
+        finished = "群里有两个小林，你说的是哪个？"
+        complete = AsyncMock(side_effect=[
+            SimpleNamespace(choices=[SimpleNamespace(message=Mock(
+                content=None, tool_calls=[call], model_dump=Mock(return_value={"role": "assistant"}),
+            ))]),
+            SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+                content="我已经帮你艾特小林了", tool_calls=[],
+            ))]),
+            SimpleNamespace(choices=[SimpleNamespace(
+                message=SimpleNamespace(content=f"<FINAL>{finished}"), finish_reason="stop",
+            )]),
+        ])
+        model = Mock()
+        model.with_options.return_value.chat.completions.create = complete
+        observation = '{"error":"有两位同名成员"}'
+        resolve = AsyncMock(return_value=(observation, None))
+        with (
+            patch.object(agent, "client", model),
+            patch.object(agent, "load_history", AsyncMock(return_value=[])),
+            patch.object(
+                agent, "load_personality", AsyncMock(return_value=Mock(hints=tuple)),
+            ),
+            patch.object(agent, "_format_context_message", side_effect=lambda _, text: text),
+            patch.object(agent, "_call_tool", resolve),
+        ):
+            result = await agent._reply_to_messages(
+                Mock(), event, [event], mode="text", must_reply=True,
+            )
+        resolve.assert_awaited_once()
+        self.assertEqual(complete.await_count, 3)
+        self.assertEqual(complete.await_args.kwargs["messages"][-3]["content"], observation)
+        self.assertEqual(result, (finished, [], None))
+
     async def test_busy_admin_gets_a_reply_when_the_model_remains_silent(self) -> None:
         message = Message(MessageSegment.face(182))
         event = PrivateMessageEvent.model_construct(
@@ -669,7 +767,8 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
 
         collect.assert_not_awaited()
         generate.assert_awaited_once_with(
-            bot, event, [event], mode="text", must_reply=True, group_turn=None,
+            bot, event, [event], mode="text", must_reply=True,
+            group_turn=None, deadline=ANY,
         )
         bot.send.assert_awaited_once()
         self.assertEqual(
@@ -972,7 +1071,8 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
                     await agent._reply_directly(bot, [event], {}, "private:10")
 
                 generate.assert_awaited_once_with(
-                    bot, event, [event], mode=mode, must_reply=False, group_turn=None,
+                    bot, event, [event], mode=mode, must_reply=False,
+                    group_turn=None, deadline=None,
                 )
                 bot.send.assert_awaited_once()
                 self.assertEqual(list(bot.send.await_args.args[1]), expected)

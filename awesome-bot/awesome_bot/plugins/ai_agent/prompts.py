@@ -143,6 +143,11 @@ def build_persona_context(today: date, *, include_background: bool = True) -> st
     return f"{_PERSONA_PROFILE}\n\n{_PERSONAL_BACKGROUND}\n你现在 {age} 岁。"
 
 
+def chat_privacy_context(*, trusted_private: bool) -> str:
+    audience = _PRIVATE_AUDIENCE if trusted_private else _PUBLIC_AUDIENCE
+    return f"{audience}\n\n{_PRIVACY_AND_TRUST}"
+
+
 def build_system_prompt(
     timestamp: float,
     *,
@@ -154,7 +159,6 @@ def build_system_prompt(
 ) -> str:
     local = beijing_datetime(timestamp)
     today = local.date()
-    audience = _PRIVATE_AUDIENCE if trusted_private else _PUBLIC_AUDIENCE
     yesterday = beijing_date_label(today - timedelta(days=1))
     tomorrow = beijing_date_label(today + timedelta(days=1))
     prompt = (
@@ -168,7 +172,7 @@ def build_system_prompt(
         "生活记录按实际日期排序，区分已经发生的事和未来的计划。"
         "公司业务、客户、内部代码和资料不对外分享。个人项目可以介绍已经跑出的公开演示。"
         "平时接话不用特意报时。\n\n"
-        f"{audience}\n\n{_PRIVACY_AND_TRUST}\n\n{_CHAT_PROMPT}"
+        f"{chat_privacy_context(trusted_private=trusted_private)}\n\n{_CHAT_PROMPT}"
     )
     if style_hints:
         prompt += "\n最近说话时的轻微习惯变化\n" + "\n".join(style_hints)

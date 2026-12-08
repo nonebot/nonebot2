@@ -59,6 +59,11 @@ class StickerVisionTests(IsolatedAsyncioTestCase):
                         for value, target in zip(pixel, expected, strict=True)
                     ))
 
+    def test_small_sticker_is_enlarged_without_stretching(self) -> None:
+        url = vision._jpeg_url(Image.new("RGB", (128, 64), "blue"))
+        with Image.open(BytesIO(b64decode(url.split(",", 1)[1]))) as frame:
+            self.assertEqual(frame.size, (vision._FRAME_SIZE, vision._FRAME_SIZE // 2))
+
     async def test_napcat_cache_path_works_without_base64(self) -> None:
         with TemporaryDirectory() as directory:
             path = Path(directory) / "image.gif"
