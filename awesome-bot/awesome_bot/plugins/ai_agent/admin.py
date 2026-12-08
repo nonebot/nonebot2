@@ -13,7 +13,7 @@ from .personality import load_personality, reset_personality
 
 _USAGE = "可用命令：/小黎管理 状态、/小黎管理 风格、/小黎管理 重置风格"
 config = get_plugin_config(Config)
-admin = on_command("小黎管理", priority=7, block=True)
+admin = on_command("小黎管理", rule=is_admin_private, priority=7, block=True)
 
 
 async def run_admin_command(event: MessageEvent, command: str) -> str:
