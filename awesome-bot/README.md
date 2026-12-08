@@ -108,6 +108,8 @@ xvfb-run -a "$HOME/Napcat/opt/QQ/qq" --no-sandbox
 
 收到表情时，机器人先读取 QQ 表情 ID 和 NapCat 提供的表情包名称。正在回复的一轮可以用 MiniMax 理解一张未知图片，GIF 读取首帧。识别超时或暂不可用时使用已有标签。
 
+制作表情包由独立的 `nonebot-plugin-memes` 处理。发 `/表情包制作` 看模板，发 `/表情搜索 摸` 查关键词，发 `/摸 自己` 用自己的 QQ 头像制作摸头 GIF。模板命令前缀在 `.env` 的 `MEMES_COMMAND_PREFIXES` 中配置。首次启动会后台下载模板素材和字体。[插件使用说明](https://github.com/MemeCrafters/nonebot-plugin-memes#使用)
+
 ## QQ 戳一戳
 
 在好友私聊或群里戳小黎，她有约 70% 的机会结合当前会话聊一句。她正在回群消息，或最近 30 秒群里已有至少四条群友消息且她也说过话时，会安静接收。查服务器状态可以用 `/状态`。

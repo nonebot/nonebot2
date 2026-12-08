@@ -465,6 +465,7 @@ dependencies = [
     { name = "nonebot-plugin-filehost" },
     { name = "nonebot-plugin-htmlkit" },
     { name = "nonebot-plugin-localstore" },
+    { name = "nonebot-plugin-memes" },
     { name = "nonebot-plugin-orm", extra = ["sqlite"] },
     { name = "nonebot-plugin-sentry" },
     { name = "nonebot-plugin-status" },
@@ -505,6 +506,7 @@ requires-dist = [
     { name = "nonebot-plugin-filehost", specifier = ">=1.1.1" },
     { name = "nonebot-plugin-htmlkit", specifier = ">=0.1.0rc5" },
     { name = "nonebot-plugin-localstore", specifier = ">=0.7.4" },
+    { name = "nonebot-plugin-memes", specifier = ">=0.8.1,<0.9" },
     { name = "nonebot-plugin-orm", extras = ["sqlite"], specifier = ">=0.8.4" },
     { name = "nonebot-plugin-sentry", specifier = ">=2.0.0" },
     { name = "nonebot-plugin-status", specifier = ">=0.9.0" },
@@ -1034,6 +1036,15 @@ resolution-markers = [
 sdist = { url = "https://files.pythonhosted.org/packages/d8/28/3893324bcadf8f89b1616637468d766af3f625008c0735bf704fdfa86617/filelock-4.2.4.tar.gz", hash = "sha256:c6d8663535e1650ee430507b4ffbac7b464dd64b7647ea0112a9f406499d163d", size = 652444, upload-time = "2026-10-19T01:57:51.001Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e0/1b/5e74289a1878e666bb4b65fe5805a04cafcac2aa5f519ef1ead67ef91c56/filelock-4.2.4-py3-none-any.whl", hash = "sha256:301241438c57936ef93f4243a94f2559022268bfcf9b375a9a72eb0f8db8358e", size = 162475, upload-time = "2026-10-19T01:57:49.419Z" },
+]
+
+[[package]]
+name = "filetype"
+version = "1.2.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/bb/29/745f7d30d47fe0f251d3ad3dc2978a23141917661998763bebb6da007eb1/filetype-1.2.0.tar.gz", hash = "sha256:66b56cd6474bf41d8c54660347d37afcc3f7d1970648de365c102ef77548aadb", size = 998020, upload-time = "2022-11-02T17:34:04.141Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/18/79/1b8fa1bb3568781e84c9200f951c735f3f157429f44be0495da55894d620/filetype-1.2.0-py2.py3-none-any.whl", hash = "sha256:7ce71b6880181241cf7ac8697a2f1eb6a8bd9b429f7ad6d27b8db9ba5f1c2d25", size = 19970, upload-time = "2022-11-02T17:34:01.425Z" },
 ]
 
 [[package]]
@@ -2144,6 +2155,18 @@ wheels = [
 ]
 
 [[package]]
+name = "meme-generator"
+version = "0.2.3"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/2c/b9/f94e1f3e65689183aa7acd3267d2879df2fd032c10d6d68739db76441b63/meme_generator-0.2.3-cp310-abi3-macosx_10_12_x86_64.whl", hash = "sha256:5897696131bcc97c253c911a4cd364295846d6b7d3abdcea0653cc94112a9141", size = 13150633, upload-time = "2026-02-27T13:53:49.924Z" },
+    { url = "https://files.pythonhosted.org/packages/90/76/7b83921e9c8a3c1dae8a63803c5ca4c5efced3c760876d4359c63c04fe94/meme_generator-0.2.3-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:ebf14df9cdfd97ffacf7e4e67c0d3306c656a502ede144a94bf78f0d3f732b78", size = 12936602, upload-time = "2026-02-27T13:53:47.759Z" },
+    { url = "https://files.pythonhosted.org/packages/65/b7/099d23173083572abfbf9ebe03bf88d2f03ac0e4b07c405ffbe634b5f341/meme_generator-0.2.3-cp310-abi3-manylinux_2_31_aarch64.whl", hash = "sha256:69953a14026805f85d762c05b07e6ecb5a54c419a4a49ff7d3df71c710353065", size = 17295917, upload-time = "2026-02-27T13:53:42.802Z" },
+    { url = "https://files.pythonhosted.org/packages/49/f7/9a36d96648e02af81b3f1d825d41bdccdc60176f3db2254bb652826d3162/meme_generator-0.2.3-cp310-abi3-manylinux_2_31_x86_64.whl", hash = "sha256:cac7b7a41d144740ad7ea2bdda0032ba8ce9528dbec0d916f00581be26b657e7", size = 16899741, upload-time = "2026-02-27T13:53:45.415Z" },
+    { url = "https://files.pythonhosted.org/packages/83/6b/6b106aeb23f5b3077da295f9cf696056d6720228f8d1bc35e9dc0d79cf7c/meme_generator-0.2.3-cp310-abi3-win_amd64.whl", hash = "sha256:6a3b269973be1db0c7a121502485442fad23acd999cdadec2132267ad0e167cd", size = 12287553, upload-time = "2026-02-27T13:53:52.157Z" },
+]
+
+[[package]]
 name = "mmh3"
 version = "5.3.1"
 source = { registry = "https://pypi.org/simple" }
@@ -2996,6 +3019,26 @@ wheels = [
 ]
 
 [[package]]
+name = "nonebot-plugin-memes"
+version = "0.8.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "filetype" },
+    { name = "meme-generator" },
+    { name = "nonebot-plugin-alconna" },
+    { name = "nonebot-plugin-localstore" },
+    { name = "nonebot-plugin-orm" },
+    { name = "nonebot-plugin-uninfo" },
+    { name = "nonebot2" },
+    { name = "python-dateutil" },
+    { name = "pyyaml" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/20/93/a0f7005bf1de32741dfcf4e857f9ca4e5c7c6d40c4dd6e6b41bcd1a6c23a/nonebot_plugin_memes-0.8.1.tar.gz", hash = "sha256:202b06134bc3a7734939401c94bb891a3f6986afd51df99d5e7743fbd216ebc2", size = 25737, upload-time = "2025-04-15T10:54:11.212Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d7/ac/2eea067e019bc8471c21c96899581d03af9cb183cae7d8a4b94c7abd5371/nonebot_plugin_memes-0.8.1-py3-none-any.whl", hash = "sha256:ae0ce656c4c85d632e1489fe128e3305801c04e6e04eebb9c595137c9b33e99a", size = 30528, upload-time = "2025-04-15T10:54:10.308Z" },
+]
+
+[[package]]
 name = "nonebot-plugin-orm"
 version = "0.8.4"
 source = { registry = "https://pypi.org/simple" }
@@ -3047,6 +3090,20 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/6f/d9/f28453bdcbfc8c95c92dc4e452c7fb53ddfcad6cbf69e2d4959c70bbb79b/nonebot_plugin_status-0.9.0.tar.gz", hash = "sha256:59dc4c709400409fcdefa5a1f3e2b3ace406509436055dfde39855e74f70a7e3", size = 6988, upload-time = "2024-09-03T09:21:00.625Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/80/7c/484d1ec641eda18d8c5cc07a51c476061123a115ee37307614d40ee32ff8/nonebot_plugin_status-0.9.0-py3-none-any.whl", hash = "sha256:7322cc8f360aedfcaffee565f5615f26f05c9314e71f6c503517ed3b7cec23b0", size = 9061, upload-time = "2024-09-03T09:20:59.379Z" },
+]
+
+[[package]]
+name = "nonebot-plugin-uninfo"
+version = "0.11.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "importlib-metadata", version = "9.0.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11'" },
+    { name = "importlib-metadata", version = "10.1.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11'" },
+    { name = "nonebot2" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/33/bd/e3ff9a211f3bc9d9e48a4b2ae5b45fbb55fdc5a1edb0307e04aa8af35101/nonebot_plugin_uninfo-0.11.2.tar.gz", hash = "sha256:fd649a293f7a6b727e5ee31af0984285fc4af0cea876a60006c393908b1cf918", size = 42508, upload-time = "2026-08-31T05:11:37.928Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4f/f2/37f1c7620d20891c652102bdd52681f2e6a2a079d2478aff4d0e59317c53/nonebot_plugin_uninfo-0.11.2-py3-none-any.whl", hash = "sha256:47a42e16247649986affedc9c649d57a12d026b19f4d9c0c22829b4a585411a4", size = 68275, upload-time = "2026-08-31T05:11:36.663Z" },
 ]
 
 [[package]]
@@ -4491,15 +4548,14 @@ nodejs = [
 
 [[package]]
 name = "python-dateutil"
-version = "3.0.0"
+version = "2.9.0.post0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "six" },
-    { name = "tzdata" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0e/df/f15f80383f152452d8985b36d95cb8751f901a3e0ff4cd27f7e118f168e2/python_dateutil-3.0.0.tar.gz", hash = "sha256:7ebcb3c29a92f3ceafe79a7a48a5c45677e9e004bbeec5742ac0bbb00560b7a2", size = 271066, upload-time = "2026-10-21T23:41:45.075Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/66/c0/0c8b6ad9f17a802ee498c46e004a0eb49bc148f2fd230864601a86dcf6db/python-dateutil-2.9.0.post0.tar.gz", hash = "sha256:37dd54208da7e1cd875388217d5e00ebd4179249f90fb72437e91a35459a0ad3", size = 342432, upload-time = "2024-03-01T18:36:20.211Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5a/17/cebee01d1c0c1441174cf0456ddc91b280d79acb65340c05e41d77866ee8/python_dateutil-3.0.0-py2.py3-none-any.whl", hash = "sha256:3c79630202e4152c6add678446984236efe4f57e84d8e892aab0637bab82e9fd", size = 94659, upload-time = "2026-10-21T23:41:43.431Z" },
+    { url = "https://files.pythonhosted.org/packages/ec/57/56b9bcc3c9c6a792fcbaf139543cee77261f3651ca9da0c93f5c1221264b/python_dateutil-2.9.0.post0-py2.py3-none-any.whl", hash = "sha256:a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427", size = 229892, upload-time = "2024-03-01T18:36:18.57Z" },
 ]
 
 [[package]]
