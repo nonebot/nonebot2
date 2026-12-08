@@ -3,7 +3,7 @@ import json
 import re
 import sqlite3
 from collections.abc import AsyncIterator, Iterator, Sequence
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, suppress
 from dataclasses import dataclass
 from random import random
 from time import monotonic, time
@@ -67,10 +67,11 @@ from .stickers import (
     is_sticker_invitation,
     is_sticker_reaction,
     media_hints,
-    needs_vision,
     select_sticker,
+    split_group_sticker,
     sticker_catalog,
     sticker_tool,
+    visual_segments,
 )
 from .tools import TOOLS, search_memory
 from .voice import (
@@ -382,7 +383,10 @@ async def _answer(
         follow_up = (
             turn == 0 and "recall_life" in called and "remember_life" not in called
         )
-        tool_choice = "auto" if follow_up else "none"
+        may_choose_sticker = (
+            turn == 0 and bool(catalog) and sticker is None and STICKER_TOOL_NAME not in called
+        )
+        tool_choice = "auto" if follow_up or may_choose_sticker else "none"
     return None, mentions, sticker
 
 
@@ -407,6 +411,21 @@ def _can_ignore_sticker_batch(batch: Sequence[MessageEvent]) -> bool:
     )
 
 
+async def _describe_latest_image(
+    bot: Bot, batch: Sequence[MessageEvent],
+) -> tuple[MessageEvent, str] | None:
+    for item in reversed(batch):
+        images = visual_segments(item)
+        if not images:
+            continue
+        description = await describe_sticker(
+            bot, images[0], chat_base_url=config.chat_base_url,
+            chat_api_key=config.chat_api_key,
+        )
+        return (item, description) if description else None
+    return None
+
+
 async def _reply_to_messages(
     bot: Bot,
     event: MessageEvent,
@@ -415,20 +434,13 @@ async def _reply_to_messages(
     mode: _ReplyMode,
     must_reply: bool,
 ) -> tuple[str | None, list[int], MessageSegment | None]:
-    history = await load_history(
-        event, config.chat_history_limit, config.chat_history_max_chars,
-        batch_message_ids={item.message_id for item in batch},
-    )
-    vision = next(
-        (
-            (item, segment)
-            for item in reversed(batch)
-            for segment in item.original_message
-            if needs_vision(segment.type, segment.data)
+    history, image_text, vision = await asyncio.gather(
+        load_history(
+            event, config.chat_history_limit, config.chat_history_max_chars,
+            batch_message_ids={item.message_id for item in batch},
         ),
-        None,
+        collect_image_text(bot, batch), _describe_latest_image(bot, batch),
     )
-    image_text = await collect_image_text(bot, batch)
     lines = []
     for item in batch:
         content = (
@@ -444,15 +456,8 @@ async def _reply_to_messages(
             content = content or "给我简短地打个招呼。"
         if hints := media_hints(item.original_message):
             content = f"{content} {hints}".strip()
-        if (
-            vision is not None
-            and vision[0] is item
-            and (description := await describe_sticker(
-                bot, vision[1], chat_base_url=config.chat_base_url,
-                chat_api_key=config.chat_api_key,
-            ))
-        ):
-            content = f"{content}\n[图片识别，仅供参考] {description}"
+        if vision is not None and vision[0] is item:
+            content = f"{content}\n[图片识别，仅供参考] {vision[1]}"
         if (record := voice_segment(item)) is not None:
             transcript = await transcribe_voice(bot, item, record)
             if transcript:
@@ -517,6 +522,11 @@ async def _reply_to_messages(
             "没有邀请时，只在适合传达语气的闲聊里偶尔用语音。"
             f"选择语音时，回复首行写 {_VOICE_REPLY_PREFIX}，下一行写要直接朗读的话。"
             "语音里只说台词，跳过表情工具。普通问答和方便回看的内容用文字。"
+        )
+    if mode == "sticker":
+        prompt += (
+            "\n如果觉得一个表情比文字更贴切，可以主动选一个，或用模板做一张。"
+            "只想用表情接话时，调用表情工具即可。"
         )
     if isinstance(event, GroupMessageEvent):
         target = "本条消息的匿名发送者" if event.anonymous else f"QQ {event.user_id}"
@@ -596,9 +606,10 @@ async def _generate_reply(
             event.get_plaintext(),
         ):
             return VOICE_TEXT_FALLBACK, mentions, False, None
-        if text != _NO_REPLY and (
-            sticker is not None or text not in {"", _TEXT_BURST_PREFIX}
-        ):
+        if sticker is not None:
+            caption = "" if text in {_NO_REPLY, _TEXT_BURST_PREFIX} else text
+            return caption, mentions, False, sticker
+        if text not in {"", _NO_REPLY, _TEXT_BURST_PREFIX}:
             return text, mentions, speak, sticker
     return unavailable
 
@@ -765,6 +776,13 @@ async def _choose_group_topic_reply(
     prompt = f"{chat_prompt}\n\n{GROUP_TOPIC_PROMPT}"
     if followups_only:
         prompt += "\n这批只判断对你上一条回复的续问，可用原因只有 FOLLOW_UP。"
+    catalog = sticker_catalog(event=latest) if random() < config.chat_sticker_chance else {}
+    if catalog:
+        prompt += (
+            "\n这次可以顺手用一个表情接话。适合才在回复末尾加 <STICKER:候选名>，"
+            "制作举牌、表扬或喜报时用 <STICKER:候选名|一句短配字>。"
+            f"候选为 {'、'.join(catalog)}。"
+        )
     response = await model.with_options(max_retries=0).chat.completions.create(
         model=config.chat_model,
         messages=[
@@ -776,9 +794,16 @@ async def _choose_group_topic_reply(
         extra_body=reasoning_options(config.chat_model),
     )
     reply = response.choices[0].message.content if response.choices else None
-    return parse_topic_reply(
+    selected = parse_topic_reply(
         reply, batch, allowed=allowed, followups=followups, followups_only=followups_only,
     )
+    if selected is None:
+        return None
+    target, text = selected
+    caption, sticker_id, _ = split_group_sticker(text)
+    if sticker_id is not None and sticker_id in catalog:
+        return target, text
+    return (target, caption) if caption else None
 
 
 async def _run_group_topic(
@@ -817,8 +842,22 @@ async def _run_group_topic(
             if not _remaining(deadline):
                 return
             topic.sending = True
+            text, sticker_id, caption = split_group_sticker(text)
+            sticker = None
+            if sticker_id is not None:
+                with suppress(asyncio.TimeoutError):
+                    sticker = await asyncio.wait_for(
+                        select_sticker(
+                            sticker_catalog(event=event), sticker_id,
+                            event=event, caption=caption,
+                        ),
+                        timeout=max(0, _remaining(deadline) - _GROUP_SEND_RESERVE_SECONDS),
+                    )
+                if not text and sticker is None:
+                    return
             messages = await _reply_messages(
                 text, [], speak=False, voice_requested=False, deadline=deadline,
+                sticker=sticker,
             )
             if await _send_reply(bot, event, state, messages, deadline):
                 _group_topic_cooldowns.add(key)

@@ -466,6 +466,48 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
                 )
         draft.assert_not_awaited()
 
+    async def test_a_sticker_selected_by_the_model_can_be_the_entire_reply(self) -> None:
+        message = Message("很好笑哈哈")
+        event = PrivateMessageEvent.model_construct(
+            message=message, original_message=message,
+        )
+        sticker = MessageSegment.image(b"sticker bytes")
+        with (
+            patch.object(agent, "client", Mock()),
+            patch.object(
+                agent, "_reply_to_messages",
+                AsyncMock(return_value=("<NO_REPLY>", [], sticker)),
+            ),
+        ):
+            draft = await agent._generate_reply(Mock(), [event], deadline=None, mode="sticker")
+        self.assertEqual(draft, ("", [], False, sticker))
+
+    async def test_proactive_group_reply_can_send_the_selected_sticker(self) -> None:
+        event = GroupMessageEvent.model_construct(
+            self_id=123, user_id=555, group_id=20, message_id=10, time=int(time()),
+        )
+        bot = Bot(Mock(), "123")
+        send = AsyncMock()
+        sticker = MessageSegment.image(b"sticker bytes")
+        select = AsyncMock(return_value=sticker)
+        choice = AsyncMock(return_value=(event, "好厉害 <STICKER:meme_praise|厉害>"))
+        topic = Mock(
+            collect=AsyncMock(return_value=[event]), events=[], interrupted=False,
+            followups_only=False,
+        )
+        with (
+            patch.object(bot, "call_api", send),
+            patch.object(agent, "_choose_group_topic_reply", choice),
+            patch.object(agent, "_group_topic_cooldowns", set()),
+            patch.object(agent, "sticker_catalog", return_value={}),
+            patch.object(agent, "select_sticker", select),
+        ):
+            await agent._run_group_topic(bot, {}, "123:group:20", topic, 8)
+        select.assert_awaited_once_with({}, "meme_praise", event=event, caption="厉害")
+        message = send.await_args.kwargs["message"]
+        self.assertEqual(message.extract_plain_text(), "好厉害")
+        self.assertEqual(message[-1], sticker)
+
     def test_reaction_requires_stickers_without_mentions(self) -> None:
         self.assertTrue(agent.is_sticker_reaction(Message(MessageSegment.face(182))))
         self.assertFalse(agent.is_sticker_reaction(Message(MessageSegment.image("a.jpg"))))

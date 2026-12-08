@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from collections import OrderedDict
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -33,13 +34,20 @@ _BUILTIN = (99, 182, 201, 222, 264, 319)
 _DIRECTORY = Path(__file__).resolve().parents[3] / "data" / "stickers"
 _EXTENSIONS = {".png", ".gif", ".jpg", ".jpeg", ".webp"}
 _SAFE_NAME = re.compile(r"[\w-]{1,32}")
+_MEDIA_ID = re.compile(r"[A-Za-z0-9_.+=-]{1,512}")
 _MAX_LOCAL_STICKERS = 24
 _MAX_BYTES = 3 * 1024 * 1024
+_DESCRIPTION_CACHE_SIZE = 128
+_recent_descriptions: OrderedDict[tuple[str, str], str] = OrderedDict()
 _GENERIC_LABELS = {"图片", "表情", "表情包", "动画表情", "动态表情", "动态图片", "GIF"}
 _STICKER_INVITATION = re.compile(
     r"^(?:小黎[，、,：:\s]*)?(?:你\s*)?(?:能不能|可不可以|可以|能|请|要不)?\s*"
     r"(?:(?:给我|帮我)\s*)?(?:制作|生成|做|发|来|整)"
     r"[^。！？!?\n]{0,12}(?:表情包|表情(?!感)|动图)"
+)
+_GROUP_STICKER = re.compile(
+    r"(?:^|[ \t])<STICKER:([\w-]{1,32})"
+    rf"(?:\|([^<>|\r\n]{{1,{MEME_CAPTION_LIMIT}}}))?>[ \t]*$"
 )
 
 
@@ -50,7 +58,7 @@ def is_sticker_invitation(text: str) -> bool:
 def is_sticker(kind: str, data: dict) -> bool:
     return kind == "mface" or (
         kind == "image" and (
-            bool(data.get("emoji_id")) or str(data.get("sub_type")) == "1"
+            bool(data.get("emoji_id")) or str(data.get("sub_type")) in {"1", "7"}
             or str(data.get("file", "")).lower().endswith(".gif")
         )
     )
@@ -72,10 +80,43 @@ def _summary(data: dict) -> str:
     return "" if summary in _GENERIC_LABELS else summary
 
 
-def needs_vision(kind: str, data: dict) -> bool:
-    return kind in {"image", "mface"} and not (
-        is_sticker(kind, data) and _summary(data)
-    )
+def visual_segments(event: MessageEvent) -> list[MessageSegment]:
+    images = [
+        segment for segment in event.original_message
+        if segment.type in {"image", "mface"}
+    ]
+    if images or event.reply is None:
+        return images
+    return [
+        segment for segment in event.reply.message if segment.type in {"image", "mface"}
+    ]
+
+
+def _media_key(self_id: str, data: dict) -> tuple[str, str] | None:
+    for field in ("file_id", "emoji_id", "file"):
+        identifier = data.get(field)
+        if isinstance(identifier, str) and _MEDIA_ID.fullmatch(identifier):
+            return self_id, identifier
+    return None
+
+
+def cached_sticker_description(self_id: str, data: dict) -> str | None:
+    key = _media_key(self_id, data)
+    return _recent_descriptions.get(key) if key is not None else None
+
+
+def remember_sticker_description(self_id: str, data: dict, description: str) -> None:
+    if key := _media_key(self_id, data):
+        _recent_descriptions[key] = description
+        if len(_recent_descriptions) > _DESCRIPTION_CACHE_SIZE:
+            _recent_descriptions.popitem(last=False)
+
+
+def split_group_sticker(text: str) -> tuple[str, str | None, str | None]:
+    match = _GROUP_STICKER.search(text)
+    if match is None:
+        return text, None, None
+    return text[:match.start()].rstrip(), match[1], match[2]
 
 
 def media_hint(kind: str, data: dict) -> str:

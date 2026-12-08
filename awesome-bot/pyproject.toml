@@ -22,6 +22,7 @@ dependencies = [
     "nonebot-plugin-status>=0.9.0",
     "nonebot2[fastapi]>=2.5.0",
     "openai>=3.40.0",
+    "pillow>=12.2",
     "pymongo>=4.9,<5",
     "redis>=8.1.0",
     "sentence-transformers>=5,<6",

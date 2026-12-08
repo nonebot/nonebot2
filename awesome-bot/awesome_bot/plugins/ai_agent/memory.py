@@ -9,7 +9,7 @@ from nonebot.adapters.onebot.v11 import GroupMessageEvent, MessageEvent
 from openai.types.chat import ChatCompletionMessageParam
 
 from .prompts import format_message_time
-from .stickers import media_hint
+from .stickers import cached_sticker_description, media_hint
 
 storage = require("db_storage")
 
@@ -82,6 +82,13 @@ def format_history(
             media_hint(segment["type"], segment.get("data") or {})
             for segment in segments
         )
+        for segment in segments:
+            if segment["type"] in {"image", "mface"} and (
+                description := cached_sticker_description(
+                    self_id, segment.get("data") or {},
+                )
+            ):
+                hints += f" [图片识别：{description}]"
         if hints:
             content = f"{content} {hints}".strip()
         elif not content:
