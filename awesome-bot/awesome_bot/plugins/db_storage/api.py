@@ -14,6 +14,7 @@ from .chroma.memories import upsert_memory
 from .chroma.messages import search_messages
 from .config import Config
 from .mysql.connection import mysql_pool
+from .mysql.queries import can_reply_to_group_message, find_recent_group_messages_by_sender
 from .mysql.queries import get_message_by_id as get_message_by_id_mysql
 from .mysql.queries import get_recent_message_ids
 from .redis.messages import get_recent_messages
@@ -26,6 +27,8 @@ __all__ = [
     "delete_memory_index",
     "search_chat_messages",
     "get_recent_messages",
+    "find_recent_group_messages_by_sender",
+    "can_reply_to_group_message",
 ]
 
 

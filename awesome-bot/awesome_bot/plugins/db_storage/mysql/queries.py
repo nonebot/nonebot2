@@ -1,9 +1,77 @@
 """消息查询与保存分开；每次查询都限定机器人和会话。"""
 
+from dataclasses import dataclass
 from typing import Literal
 
 from ..schemas import ConversationScope
 from .connection import mysql_pool
+
+
+@dataclass(frozen=True)
+class GroupReplyTarget:
+    group_id: int
+    message_id: int
+    text: str
+
+
+async def find_recent_group_messages_by_sender(
+    self_id: int, user_id: int, *, since: int, group_id: int | None = None,
+) -> list[GroupReplyTarget]:
+    """At most one recent, visible text message per group for this sender."""
+    rows = await mysql_pool.fetch_all(
+        query="""
+            SELECT group_id, message_id, text_content
+            FROM (
+                SELECT m.group_id, m.message_id, m.text_content, m.`time`, m.id,
+                    ROW_NUMBER() OVER (
+                        PARTITION BY m.conversation_id ORDER BY m.`time` DESC, m.id DESC
+                    ) AS newest
+                FROM conversations AS c
+                JOIN group_messages AS m ON m.conversation_id = c.id
+                WHERE c.self_id = :self_id AND c.message_type = 'group'
+                  AND (:group_id IS NULL OR c.group_id = :group_id)
+                  AND m.user_id = :user_id AND m.direction = 'incoming'
+                  AND m.anonymous IS NULL AND m.recalled_at IS NULL
+                  AND m.message_id IS NOT NULL AND m.`time` >= :since
+                  AND TRIM(m.text_content) <> ''
+            ) AS recent
+            WHERE newest = 1
+            ORDER BY `time` DESC, id DESC LIMIT 5
+        """,
+        values={
+            "self_id": str(self_id),
+            "user_id": str(user_id),
+            "since": since,
+            "group_id": str(group_id) if group_id is not None else None,
+        },
+    )
+    return [
+        GroupReplyTarget(int(row["group_id"]), row["message_id"], row["text_content"])
+        for row in rows
+    ]
+
+
+async def can_reply_to_group_message(self_id: int, target: GroupReplyTarget) -> bool:
+    return bool(await mysql_pool.fetch_val(
+        query="""
+            SELECT 1 FROM group_messages AS original
+            WHERE original.self_id = :self_id AND original.group_id = :group_id
+              AND original.message_id = :message_id AND original.recalled_at IS NULL
+              AND NOT EXISTS (
+                  SELECT 1 FROM group_messages AS reply
+                  WHERE reply.conversation_id = original.conversation_id
+                    AND reply.direction = 'outgoing'
+                    AND reply.reply_to_message_id = original.message_id
+                    AND reply.recalled_at IS NULL
+              )
+            LIMIT 1
+        """,
+        values={
+            "self_id": str(self_id),
+            "group_id": str(target.group_id),
+            "message_id": target.message_id,
+        },
+    ))
 
 
 async def get_recent_message_ids(

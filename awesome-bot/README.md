@@ -63,6 +63,13 @@ xvfb-run -a "$HOME/Napcat/opt/QQ/qq" --no-sandbox
 - 发出时如果正在回应的消息仍是最新一条，小黎会直接回复。群里有更新的消息时，她会引用自己要接的那条。群消息仍会入库，供后续聊天参考。私聊直接发消息即可。
 - 空闲后开话题默认关闭。开启 `GROUP_PROACTIVE_REPLY_ENABLED` 并将 `GROUP_IDLE_CHAT_SECONDS` 设为 `300`，小黎会在群友发言后安静 5 分钟时评估一次。她根据本群最近的对话找值得聊的话题，每段安静期最多评估一次，有人发新消息才重新计时。同群成功开话题后冷却 30 分钟。将安静时长设为 `0` 可仅关闭这项功能。
 
+### 在私聊里接着聊群里的话题
+
+`SUPERUSERS` 中已加好友的管理员可以在私聊使用这些指令。小黎会核对管理员和她是否都在目标群中。
+
+- 发 `/群聊 123456789 刚才聊什么`，小黎会结合你们的私聊和指定群的近期记录，在私聊里回答。
+- 发 `群里快回`，小黎会找你最近五分钟在哪个群发过文字，再引用你最近的那条群消息回复。匹配到多个群时，发 `/群回复 123456789` 选群。发给群里的回复只参考该群的消息。
+
 ## MiniMax 聊天和媒体
 
 在 `.env` 填写 `MINIMAX_API_KEY`，然后在 `awesome-bot` 目录重启 `nb run`。默认连接中国站 `https://api.minimax.cn`，国际站账号将 `MINIMAX_BASE_URL` 改为 `https://api.minimax.io`。账单和可用模型取决于密钥所属账号的套餐或余额。[MiniMax 官方接入说明](https://platform.minimax.cn/docs/guides/quickstart-preparation)

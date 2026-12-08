@@ -94,7 +94,7 @@ async def get_recent_messages(
     self_id: str,
     message_type: Literal["private", "group"],
     target_id: str,
-    current_message_id: int,
+    current_message_id: int | None,
     limit: int = 30,
 ) -> list[dict]:
     """保持原查询接口：按时间返回近期消息，并排除当前提问。"""
@@ -131,7 +131,10 @@ async def get_recent_messages(
         else:
             rows, complete = snapshot["rows"], snapshot["complete"]
 
-        history = [row for row in rows if row["message_id"] != current_message_id]
+        history = [
+            row for row in rows
+            if current_message_id is None or row["message_id"] != current_message_id
+        ]
         if complete or len(history) >= limit:
             return history[-limit:]
         return await read_mysql(

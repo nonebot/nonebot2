@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Collection
+from typing import Literal
 
 from nonebot import require
 from nonebot.adapters.onebot.v11 import GroupMessageEvent, MessageEvent
@@ -33,10 +34,30 @@ async def load_history(
     *, batch_message_ids: Collection[int] = (),
 ) -> list[ChatCompletionMessageParam]:
     group = isinstance(event, GroupMessageEvent)
-    rows = await storage.api.get_recent_messages(
-        self_id=str(event.self_id), message_type="group" if group else "private",
+    return await load_conversation_history(
+        self_id=str(event.self_id),
+        message_type="group" if group else "private",
         target_id=str(event.group_id if group else event.user_id),
-        current_message_id=event.message_id, limit=limit,
+        current_message_id=event.message_id,
+        limit=limit,
+        max_chars=max_chars,
+        batch_message_ids=batch_message_ids,
+    )
+
+
+async def load_conversation_history(
+    *,
+    self_id: str,
+    message_type: Literal["group", "private"],
+    target_id: str,
+    limit: int,
+    max_chars: int,
+    current_message_id: int | None = None,
+    batch_message_ids: Collection[int] = (),
+) -> list[ChatCompletionMessageParam]:
+    rows = await storage.api.get_recent_messages(
+        self_id=self_id, message_type=message_type, target_id=target_id,
+        current_message_id=current_message_id, limit=limit,
     )
     # 保留最近内容，限制模型输入体积；完整原文仍然保留在数据库。
     history: list[ChatCompletionMessageParam] = []
@@ -58,7 +79,7 @@ async def load_history(
             content = " ".join(f"[{seg['type']}]" for seg in segments if seg["type"] != "text")
         if not content:
             continue
-        outgoing = row["direction"] == "outgoing" and str(row["user_id"]) == str(event.self_id)
+        outgoing = row["direction"] == "outgoing" and str(row["user_id"]) == self_id
         if not outgoing:
             content = format_user_message(
                 row["user_id"], row["sender"], content, row["time"], row.get("anonymous"),

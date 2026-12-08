@@ -1,7 +1,7 @@
 import asyncio
 import json
-from collections.abc import AsyncIterator, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Iterator, Sequence
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from random import random
 from time import time
@@ -25,6 +25,7 @@ from openai.types.chat import ChatCompletionMessageParam
 
 from .config import Config
 from .daily_life import install_life_schedule
+from .group_bridge import install_group_bridge
 from .group_opener import install_group_openers
 from .group_reply import (
     GROUP_TOPIC_PROMPT,
@@ -156,6 +157,32 @@ async def _reply_slot(
         lock.release()
 
 
+@contextmanager
+def _group_request(key: str) -> Iterator[None]:
+    _group_requests[key] = _group_requests.get(key, 0) + 1
+    try:
+        if topic := _group_topics.get(key):
+            topic.interrupt()
+        yield
+    finally:
+        remaining = _group_requests[key] - 1
+        if remaining:
+            _group_requests[key] = remaining
+        else:
+            del _group_requests[key]
+
+
+@asynccontextmanager
+async def _bridge_group_reply_slot(self_id: int, group_id: int) -> AsyncIterator[None]:
+    key = f"{self_id}:group:{group_id}"
+    deadline = asyncio.get_running_loop().time() + config.group_reply_timeout_seconds
+    lock = _conversation_locks.setdefault(key, asyncio.Lock())
+    with _group_request(key):
+        async with _reply_slot(lock, deadline):
+            yield
+
+
+install_group_bridge(config, client, _bridge_group_reply_slot)
 chat = on_message(rule=_should_answer, priority=99, block=True)
 
 
@@ -699,15 +726,6 @@ async def handle_chat(bot: Bot, event: MessageEvent, state: T_State) -> None:
     if not _remaining(deadline):
         logger.debug("群聊消息 {} 已过期，跳过回复", event.message_id)
         return
-    _group_requests[key] = _group_requests.get(key, 0) + 1
-    try:
-        if topic := _group_topics.get(key):
-            topic.interrupt()
+    with _group_request(key):
         await _reply_directly(bot, [event], state, key, deadline=deadline)
-    finally:
-        remaining = _group_requests[key] - 1
-        if remaining:
-            _group_requests[key] = remaining
-        else:
-            del _group_requests[key]
     await chat.finish()

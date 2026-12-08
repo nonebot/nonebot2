@@ -23,6 +23,7 @@ package.__path__ = [
 modules = {PACKAGE: package}
 for name, exports in {
     "daily_life": {"install_life_schedule": Mock()},
+    "group_bridge": {"install_group_bridge": Mock()},
     "long_term": {"queue_private_messages": Mock()},
     "memory": {"load_history": AsyncMock(), "format_user_message": Mock()},
     "tools": {"TOOLS": [], "search_memory": AsyncMock()},
