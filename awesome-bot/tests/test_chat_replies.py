@@ -26,6 +26,7 @@ for name, exports in {
     "group_bridge": {"install_group_bridge": Mock()},
     "long_term": {"queue_private_messages": Mock()},
     "memory": {"load_history": AsyncMock(), "format_user_message": Mock()},
+    "poke": {"install_poke_handlers": Mock()},
     "tools": {"TOOLS": [], "search_memory": AsyncMock()},
 }.items():
     stub = ModuleType(f"{PACKAGE}.{name}")

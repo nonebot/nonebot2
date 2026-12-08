@@ -59,6 +59,15 @@ async def load_conversation_history(
         self_id=self_id, message_type=message_type, target_id=target_id,
         current_message_id=current_message_id, limit=limit,
     )
+    return format_history(
+        rows, self_id=self_id, max_chars=max_chars, batch_message_ids=batch_message_ids,
+    )
+
+
+def format_history(
+    rows: list[dict], *, self_id: str, max_chars: int,
+    batch_message_ids: Collection[int] = (),
+) -> list[ChatCompletionMessageParam]:
     # 保留最近内容，限制模型输入体积；完整原文仍然保留在数据库。
     history: list[ChatCompletionMessageParam] = []
     remaining = max_chars

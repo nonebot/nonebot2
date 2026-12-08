@@ -51,6 +51,7 @@ from .persona_memory import (
 )
 from .persona_memory import config as persona_config
 from .personality import learn_from_admin, load_personality
+from .poke import install_poke_handlers
 from .prompts import build_system_prompt
 from .sticker_vision import describe_sticker
 from .stickers import (
@@ -183,6 +184,15 @@ async def _bridge_group_reply_slot(self_id: int, group_id: int) -> AsyncIterator
 
 
 install_group_bridge(config, client, _bridge_group_reply_slot)
+
+
+def _group_reply_busy(self_id: int, group_id: int) -> bool:
+    key = f"{self_id}:group:{group_id}"
+    lock = _conversation_locks.get(key)
+    return bool(_group_requests.get(key) or (lock is not None and lock.locked()))
+
+
+install_poke_handlers(config, client, _group_reply_busy)
 chat = on_message(rule=_should_answer, priority=99, block=True)
 
 
