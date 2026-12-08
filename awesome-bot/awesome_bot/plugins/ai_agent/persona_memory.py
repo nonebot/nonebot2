@@ -49,8 +49,8 @@ PERSONA_TOOLS: list[ChatCompletionFunctionToolParam] = [
         "function": {
             "name": "remember_life",
             "description": (
-                "追加小黎今天的角色计划或已经发生的事，保存后按状态讲述。"
-                "内容只写小黎自己的角色生活。"
+                "记录小黎认真定下的自己的安排，或以后有理由回想的一段角色经历。"
+                "日常小事可以略过。计划和完成按实际状态保存。"
             ),
             "parameters": {
                 "type": "object",

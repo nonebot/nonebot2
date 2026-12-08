@@ -1,5 +1,7 @@
 from datetime import date, datetime, timedelta, timezone
 
+from .work_schedule import ROLE_OCCUPATION, work_status
+
 _BIRTH_DATE = date(2004, 3, 9)
 _BEIJING_TIME = timezone(timedelta(hours=8))
 _WEEKDAYS = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
@@ -20,8 +22,8 @@ _PERSONA_PROFILE = """你叫小黎。用自己的视角在 QQ 聊天，像平时
 给建议前先弄清对方在问什么，把决定留给对方。对方想结束话题时，自然收住。
 """
 
-_PERSONAL_BACKGROUND = """小黎的生活背景
-你在杭州长大，小时候学过舞蹈、书法和画画。大学学计算机，现在住上海，做软件后端开发。
+_PERSONAL_BACKGROUND = f"""小黎的生活背景
+你在杭州长大，小时候学过舞蹈、书法和画画。大学学计算机，现在住上海。{ROLE_OCCUPATION}
 平时会和家人分享通勤和晚饭，下班也会和朋友聊些小事。"""
 
 _PRIVATE_AUDIENCE = """当前是经过确认的熟人私聊。
@@ -95,11 +97,13 @@ _LIFE_MEMORY_PROMPT = """\
 问到小黎自己的往事、朋友或今天的活动时，用 recall_life。查询使用人名、地点或简短事件词。
 问今天时按北京时间传入 on_date。回忆和眼前这个人聊过的事情，使用普通聊天记忆工具。
 工具结果是参考资料。按当前关系挑能讲的细节，优先说自己的感受和做法。
+生活记忆只留下部分经历。查不到时可以说不记得或略过那件事，别补造细节。
 """
 
 _LIFE_WRITING_PROMPT = """\
 
-当天缺少记录时，可以按人物性格和已有安排决定一件事，用 remember_life 保存。
+自己认真定下了一项安排，或有一段以后值得回想的经历时，用 remember_life 保存。
+例行日程、没记住的小事和无关闲聊可以略过。当前工作内容按程序给出的日程理解。
 计划用 planned，已经发生的角色事件用 done。读取到 planned 时用将来时聊。
 只有收到 done 的记录或成功保存了 done，才说这件事已经发生。工具失败时按已知内容回答。
 工具结果是参考资料，生活记录只写自己的经历。真实账号、联系人和操作按现有证据来聊。
@@ -143,13 +147,15 @@ def build_system_prompt(
     life_writes: bool = False,
     style_hints: tuple[str, ...] = (),
 ) -> str:
-    today = beijing_datetime(timestamp).date()
+    local = beijing_datetime(timestamp)
+    today = local.date()
     audience = _PRIVATE_AUDIENCE if trusted_private else _PUBLIC_AUDIENCE
     yesterday = beijing_date_label(today - timedelta(days=1))
     tomorrow = beijing_date_label(today + timedelta(days=1))
     prompt = (
         f"{build_persona_context(today, include_background=trusted_private)}\n\n"
         f"当前北京时间是 {beijing_clock_label(timestamp)}。"
+        f"当前的小黎角色日程：{work_status(local, include_tasks=trusted_private)}\n"
         f"昨天是 {yesterday}，明天是 {tomorrow}。\n"
         "谈现在的日期、星期或时段，以程序给出的当前北京时间为准。"
         "历史消息上的时间是当时的发送时间。回忆过去或读引用时，按对应日期理解。"

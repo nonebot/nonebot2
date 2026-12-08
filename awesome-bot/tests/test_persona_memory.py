@@ -1,6 +1,7 @@
 """Verify the connection between the QQ persona tools and the Muse API."""
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from runpy import run_path
 from types import SimpleNamespace
@@ -9,6 +10,7 @@ from unittest.mock import patch
 
 import httpx
 from nonebot.adapters.onebot.v11 import GroupMessageEvent, PrivateMessageEvent
+from test_chat_clock import PROMPTS
 
 MODULE = (
     Path(__file__).resolve().parents[1]
@@ -100,14 +102,17 @@ class PersonaMemoryTests(IsolatedAsyncioTestCase):
             http.assert_not_called()
 
     def test_public_prompt_excludes_private_background_and_life_tools(self) -> None:
-        prompts = run_path(str(MODULE.with_name("prompts.py")))
-        build_prompt = prompts["build_system_prompt"]
-        public = build_prompt(1796630400, life_memory=True)
-        trusted = build_prompt(1796630400, trusted_private=True, life_memory=True)
+        build_prompt = PROMPTS.build_system_prompt
+        tuesday_morning = datetime(2026, 12, 8, 2, tzinfo=timezone.utc).timestamp()
+        public = build_prompt(tuesday_morning, life_memory=True)
+        trusted = build_prompt(tuesday_morning, trusted_private=True, life_memory=True)
 
         self.assertIn("当前是公开范围", public)
         self.assertNotIn("上海", public)
         self.assertNotIn("recall_life", public)
+        self.assertIn("现在是工作时间", public)
+        self.assertNotIn("核对退货单", public)
         self.assertIn("住上海", trusted)
         self.assertIn("recall_life", trusted)
+        self.assertIn("核对退货单", trusted)
         self.assertNotIn("2004-03-09", trusted)

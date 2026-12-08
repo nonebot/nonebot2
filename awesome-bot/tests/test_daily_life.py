@@ -5,6 +5,7 @@ import json
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import ModuleType, SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, patch
@@ -20,6 +21,15 @@ with patch("nonebot.get_plugin_config", side_effect=lambda model: model()):
 
 
 class DailyLifeTests(IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        database = patch.object(
+            daily_life, "_STAGE_DATABASE", Path(directory.name) / "checks.sqlite3"
+        )
+        database.start()
+        self.addCleanup(database.stop)
+
     async def test_records_a_plan_without_chat_and_does_not_repeat(self) -> None:
         plan = {
             "title": "下次逛书店",
@@ -71,12 +81,12 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
     async def test_daytime_stages_use_earlier_records_and_keep_one_entry_each(
         self,
     ) -> None:
-        morning_plan = {"title": "学两道菜", "state": "planned"}
+        morning_plan = {"title": "复核订单扣库存", "state": "planned"}
         progress = {
-            "title": "挑了个菜谱",
-            "content": "午休看好菜谱，等下班再试。",
-            "topics": ["日常"],
-            "state": "planned",
+            "title": "记下重复入账的问题",
+            "content": "核对模拟订单时发现同一订单需要加重复校验。",
+            "topics": ["工作"],
+            "state": "done",
         }
         evening = {
             "title": "试做番茄炒蛋",
@@ -134,3 +144,48 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
         self.assertEqual(initial["今天的角色记录"][0]["title"], morning_plan["title"])
         self.assertEqual(latest["今天的角色记录"][1]["title"], progress["title"])
         self.assertEqual(stores[-1]["state"], "done")
+
+    async def test_a_skipped_stage_does_not_create_a_memory_or_retry(self) -> None:
+        response = SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content="null"))]
+        )
+        create = AsyncMock(return_value=response)
+        client = SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create)),
+        )
+        client.with_options = lambda **_options: client
+        request = AsyncMock(return_value={"memories": []})
+        now = datetime(2026, 12, 8, 17, 30, tzinfo=daily_life.BEIJING_TIME)
+
+        with patch.object(daily_life, "request_life", request):
+            await daily_life.advance_life("1001", now, client, "test-model")
+            await daily_life.advance_life("1001", now, client, "test-model")
+
+        create.assert_awaited_once()
+        self.assertTrue(
+            all(call.args[1] == "/search" for call in request.await_args_list)
+        )
+        self.assertEqual(
+            request.await_args_list[0].args[2]["request_id"],
+            "daily-life-2026-12-08-work-review",
+        )
+        self.assertIn("退货回补", create.await_args.kwargs["messages"][0]["content"])
+
+    def test_weekday_task_lunch_handoff_and_weekend_are_fixed(self) -> None:
+        tuesday = datetime(2026, 12, 8, 9, tzinfo=daily_life.BEIJING_TIME)
+        self.assertIn("退货单", daily_life.work_status(tuesday, include_tasks=True))
+        self.assertIn(
+            "午休", daily_life.work_status(tuesday.replace(hour=12), include_tasks=True)
+        )
+        self.assertIn(
+            "整理退货回补",
+            daily_life.work_status(
+                tuesday.replace(hour=17, minute=30), include_tasks=True
+            ),
+        )
+        self.assertIn(
+            "下班", daily_life.work_status(tuesday.replace(hour=18), include_tasks=True)
+        )
+        saturday = tuesday.replace(day=12)
+        self.assertIsNone(daily_life.weekday_focus(saturday))
+        self.assertIn("休息日", daily_life.work_status(saturday, include_tasks=True))
