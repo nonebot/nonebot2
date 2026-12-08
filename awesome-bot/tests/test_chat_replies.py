@@ -1,10 +1,11 @@
 """Verify QQ message boundaries with a simulated model and OneBot adapter."""
 
 import importlib
+import json
 import sys
 from pathlib import Path
 from time import time
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
 
@@ -40,11 +41,70 @@ with (
     patch("nonebot.get_plugin_config", side_effect=lambda model: model()),
 ):
     agent = importlib.import_module(f"{PACKAGE}.agent")
+    meme_reply = importlib.import_module(f"{PACKAGE}.meme_reply")
 
 BURST = "<QQ_SPLIT>\n你这也太拼了\n先吃点东西吧"
 
 
 class ChatReplyTests(IsolatedAsyncioTestCase):
+    async def test_xiaoli_can_make_a_meme_in_chat_without_a_command(self) -> None:
+        caption = "今天也太棒了"
+        artwork = b"generated-image"
+        meme = Mock(generate=Mock(return_value=artwork))
+        manager = Mock(get_meme=Mock(return_value=meme), check=Mock(return_value=True))
+        call = SimpleNamespace(
+            id="make", type="function", function=SimpleNamespace(
+                name=agent.STICKER_TOOL_NAME,
+                arguments=json.dumps({"id": "meme_praise", "caption": caption}),
+            ),
+        )
+        reply = Mock(
+            content=None,
+            tool_calls=[call],
+            model_dump=Mock(return_value={"role": "assistant"}),
+        )
+        completion = SimpleNamespace(choices=[SimpleNamespace(message=reply)])
+        personality = Mock(hints=tuple)
+        for message, draws in (
+            ("我今天把活全干完了", [0.05]), ("小黎，帮我做个表情包", []),
+        ):
+            with self.subTest(message=message):
+                text = Message(message)
+                event = PrivateMessageEvent.model_construct(
+                    self_id=123, user_id=555, message_id=10, time=int(time()),
+                    message=text, original_message=text, sub_type="friend",
+                )
+                complete = AsyncMock(return_value=completion)
+                client = Mock()
+                client.chat.completions.create = complete
+                bot = Mock(send=AsyncMock())
+                with (
+                    patch.object(agent, "client", client),
+                    patch.object(agent, "load_history", AsyncMock(return_value=[])),
+                    patch.object(
+                        agent, "load_personality", AsyncMock(return_value=personality),
+                    ),
+                    patch.object(agent, "is_admin_private", return_value=False),
+                    patch.object(
+                        agent, "_format_context_message",
+                        side_effect=lambda _, text: text,
+                    ),
+                    patch.object(agent, "random", side_effect=draws),
+                    patch.object(meme_reply, "_manager", return_value=manager),
+                ):
+                    await agent._reply_directly(bot, [event], {}, "private:555")
+
+                complete.assert_awaited_once()
+                [tool] = complete.await_args.kwargs["tools"]
+                self.assertIn("meme_praise", tool["function"]["description"])
+                bot.send.assert_awaited_once()
+                self.assertEqual(
+                    list(bot.send.await_args.args[1]), [MessageSegment.image(artwork)],
+                )
+        self.assertEqual(meme.generate.call_count, 2)
+        meme.generate.assert_called_with([], [caption], {})
+        manager.check.assert_any_call("QQClient_123_555", "praise")
+
     async def test_group_reply_sends_each_short_message_and_quotes_once(self) -> None:
         event = GroupMessageEvent.model_construct(
             group_id=20, message_id=10, message=Message(), original_message=Message(),

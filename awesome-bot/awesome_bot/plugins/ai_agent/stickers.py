@@ -1,14 +1,29 @@
-"""OneBot 表情标签和供模型选择的本地表情库。"""
+"""OneBot 表情标签和供模型选择的表情。"""
+
+from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from nonebot.adapters.onebot.v11 import MessageSegment
-from openai.types.chat import ChatCompletionToolUnionParam
+
+from .meme_reply import (
+    MEME_CAPTION_LIMIT,
+    MemeSticker,
+    meme_stickers,
+    render_meme_sticker,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from nonebot.adapters.onebot.v11 import MessageEvent
+    from openai.types.chat import ChatCompletionToolUnionParam
 
 STICKER_TOOL_NAME = "select_sticker"
+Sticker = int | Path | MemeSticker
 # QQ 表情 ID 按当前 Windows NapCat 的表情表核对。
 _FACES = {
     9: "大哭", 13: "呲牙", 14: "微笑", 20: "偷笑", 99: "鼓掌",
@@ -21,6 +36,15 @@ _SAFE_NAME = re.compile(r"[\w-]{1,32}")
 _MAX_LOCAL_STICKERS = 24
 _MAX_BYTES = 3 * 1024 * 1024
 _GENERIC_LABELS = {"图片", "表情", "表情包", "动画表情", "动态表情", "动态图片", "GIF"}
+_STICKER_INVITATION = re.compile(
+    r"^(?:小黎[，、,：:\s]*)?(?:你\s*)?(?:能不能|可不可以|可以|能|请|要不)?\s*"
+    r"(?:(?:给我|帮我)\s*)?(?:制作|生成|做|发|来|整)"
+    r"[^。！？!?\n]{0,12}(?:表情包|表情(?!感)|动图)"
+)
+
+
+def is_sticker_invitation(text: str) -> bool:
+    return _STICKER_INVITATION.match(text.lstrip()) is not None
 
 
 def is_sticker(kind: str, data: dict) -> bool:
@@ -49,7 +73,9 @@ def _summary(data: dict) -> str:
 
 
 def needs_vision(kind: str, data: dict) -> bool:
-    return kind in {"image", "mface"} and not (is_sticker(kind, data) and _summary(data))
+    return kind in {"image", "mface"} and not (
+        is_sticker(kind, data) and _summary(data)
+    )
 
 
 def media_hint(kind: str, data: dict) -> str:
@@ -70,15 +96,20 @@ def media_hints(segments: Sequence[MessageSegment]) -> str:
     return "".join(media_hint(segment.type, segment.data) for segment in segments)
 
 
-def sticker_catalog(directory: Path = _DIRECTORY) -> dict[str, int | Path]:
-    catalog: dict[str, int | Path] = {f"qq_{face}": face for face in _BUILTIN}
+def sticker_catalog(
+    directory: Path = _DIRECTORY, *, event: MessageEvent | None = None,
+) -> dict[str, Sticker]:
+    catalog: dict[str, Sticker] = {f"qq_{face}": face for face in _BUILTIN}
+    if event is not None:
+        catalog.update(meme_stickers(event))
+    max_size = len(catalog) + _MAX_LOCAL_STICKERS
     try:
         root = directory.resolve()
         images = sorted(root.iterdir())
     except OSError:
         return catalog
     for path in images:
-        if len(catalog) >= len(_BUILTIN) + _MAX_LOCAL_STICKERS:
+        if len(catalog) >= max_size:
             break
         if (
             path.suffix.casefold() in _EXTENSIONS
@@ -92,24 +123,36 @@ def sticker_catalog(directory: Path = _DIRECTORY) -> dict[str, int | Path]:
     return catalog
 
 
-def sticker_tool(catalog: dict[str, int | Path]) -> ChatCompletionToolUnionParam:
-    labels = "、".join(
-        f"{key}（{_FACES[value]}）" if isinstance(value, int) else key
-        for key, value in catalog.items()
-    )
+def sticker_tool(catalog: dict[str, Sticker]) -> ChatCompletionToolUnionParam:
+    labels = []
+    for key, value in catalog.items():
+        if isinstance(value, int):
+            labels.append(f"{key}（{_FACES[value]}）")
+        elif isinstance(value, MemeSticker):
+            labels.append(f"{key}（现场制作，{value.label}）")
+        else:
+            labels.append(key)
     return {
         "type": "function",
         "function": {
             "name": STICKER_TOOL_NAME,
             "description": (
-                "为本次回复选择一个合适的 QQ 表情或本地表情包。"
-                "默认用普通回复。由你根据当前语境自行选择，避免连续发表情。"
-                "可以同时给出一句短回复，也可以只发表情。"
-                f"候选：{labels}。"
+                "聊天时想用表情接梗、分享开心或安慰人，可以直接选择一个表情。"
+                "需要时可以自己用模板做一张；对方直接请你制作时也能用。"
+                "按相处方式和当前语境判断，可以配一句话，也可以只发表情。"
+                "发举牌、表扬或喜报时，用自己的口吻写短字，适当开小玩笑。"
+                f"候选：{'、'.join(labels)}。"
             ),
             "parameters": {
                 "type": "object",
-                "properties": {"id": {"type": "string", "enum": list(catalog)}},
+                "properties": {
+                    "id": {"type": "string", "enum": list(catalog)},
+                    "caption": {
+                        "type": "string",
+                        "description": "文字模板上的短句，头像和现成表情省略此项。",
+                        "maxLength": MEME_CAPTION_LIMIT,
+                    },
+                },
                 "required": ["id"],
                 "additionalProperties": False,
             },
@@ -127,19 +170,28 @@ def _read_image(path: Path) -> bytes | None:
         return None
     if len(data) > _MAX_BYTES:
         return None
-    if data.startswith((b"\x89PNG\r\n\x1a\n", b"GIF87a", b"GIF89a", b"\xff\xd8\xff")) or (
-        data.startswith(b"RIFF") and data[8:12] == b"WEBP"
+    if (
+        data.startswith((b"\x89PNG\r\n\x1a\n", b"GIF87a", b"GIF89a", b"\xff\xd8\xff"))
+        or (data.startswith(b"RIFF") and data[8:12] == b"WEBP")
     ):
         return data
     return None
 
 
-async def select_sticker(catalog: dict[str, int | Path], sticker_id: object) -> MessageSegment | None:
+async def select_sticker(
+    catalog: dict[str, Sticker],
+    sticker_id: object,
+    *,
+    event: MessageEvent,
+    caption: object = None,
+) -> MessageSegment | None:
     if not isinstance(sticker_id, str):
         return None
     item = catalog.get(sticker_id)
     if isinstance(item, int):
         return MessageSegment.face(item)
+    if isinstance(item, MemeSticker):
+        return await render_meme_sticker(item, caption, event=event)
     if item is not None and (data := await asyncio.to_thread(_read_image, item)):
         return MessageSegment.image(data)
     return None

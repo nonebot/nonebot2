@@ -103,13 +103,13 @@ xvfb-run -a "$HOME/Napcat/opt/QQ/qq" --no-sandbox
 
 ## QQ 表情和表情包
 
-没选中语音的回复按 `CHAT_STICKER_CHANCE` 抽取表情机会，默认 10%。抽中后，小黎根据上下文选择合适的 QQ 内置表情或本地表情包，可以配一句文字，也可以单独发送。
+没选中语音的回复按 `CHAT_STICKER_CHANCE` 抽取表情机会，默认 10%。抽中后，小黎可以按聊天语境选 QQ 表情、本地表情包，或自己写一句配字，现场做一张发出来。私聊或群里明确对她说「帮我做个表情包」时，直接开放这些选择。
 
 将自己的图片放在 `awesome-bot/data/stickers/`，例如 `庆祝.gif`。文件名不含扩展名的部分就是可选择的名称。支持 PNG、GIF、JPEG 和 WebP，单个文件最多 3 MiB。
 
 收到表情时，机器人先读取 QQ 表情 ID 和 NapCat 提供的表情包名称。正在回复的一轮可以用 MiniMax 理解一张未知图片，GIF 读取首帧。识别超时或暂不可用时使用已有标签。
 
-制作表情包由独立的 `nonebot-plugin-memes` 处理。发 `/表情包制作` 看模板，发 `/表情搜索 摸` 查关键词，发 `/摸 自己` 用自己的 QQ 头像制作摸头 GIF。模板命令前缀在 `.env` 的 `MEMES_COMMAND_PREFIXES` 中配置。首次启动会后台下载模板素材和字体。[插件使用说明](https://github.com/MemeCrafters/nonebot-plugin-memes#使用)
+现场制作复用 `nonebot-plugin-memes` 的素材和模板开关。小黎可以做举牌、表扬、喜报和摸头，摸头的头像取自她自己或当前说话的人。插件还提供 `/表情包制作` 等手动命令。首次启动会后台下载模板素材和字体。[插件使用说明](https://github.com/MemeCrafters/nonebot-plugin-memes#使用)
 
 ## QQ 戳一戳
 

@@ -57,6 +57,7 @@ from .prompts import build_system_prompt
 from .sticker_vision import describe_sticker
 from .stickers import (
     STICKER_TOOL_NAME,
+    is_sticker_invitation,
     is_sticker_reaction,
     media_hints,
     needs_vision,
@@ -274,7 +275,7 @@ async def _answer(
     tools.extend(available_persona_tools(event))
     if isinstance(event, GroupMessageEvent):
         tools.append(MENTION_TOOL)
-    catalog = sticker_catalog() if allow_sticker else {}
+    catalog = sticker_catalog(event=event) if allow_sticker else {}
     if catalog:
         tools.append(sticker_tool(catalog))
     model_client = (
@@ -309,7 +310,10 @@ async def _answer(
                 raise TypeError("工具参数格式错误")
             if name == STICKER_TOOL_NAME and catalog:
                 if sticker is None:
-                    sticker = await select_sticker(catalog, arguments.get("id"))
+                    sticker = await select_sticker(
+                        catalog, arguments.get("id"), event=event,
+                        caption=arguments.get("caption"),
+                    )
                 result = json.dumps({"selected": sticker is not None})
             else:
                 result, qq = await _call_tool(
@@ -720,14 +724,20 @@ async def _handle_group_topic(
 
 
 def _choose_reply_mode(
-    *, voice_input: bool, voice_requested: bool, voice_invited: bool,
+    *,
+    voice_input: bool,
+    voice_requested: bool,
+    voice_invited: bool,
+    sticker_invited: bool,
 ) -> _ReplyMode:
     mode = voice_config.voice_reply_mode
     if voice_requested or mode == "always" or (voice_input and mode == "voice_input"):
         return "voice"
-    if mode == "auto" and (
-        voice_invited or random() < voice_config.voice_auto_reply_chance
-    ):
+    if mode == "auto" and voice_invited:
+        return "auto_voice"
+    if sticker_invited:
+        return "sticker"
+    if mode == "auto" and random() < voice_config.voice_auto_reply_chance:
         return "auto_voice"
     if random() < config.chat_sticker_chance:
         return "sticker"
@@ -741,9 +751,11 @@ async def _reply_directly(
     latest = batch[-1]
     voice_input = any(voice_segment(item) is not None for item in batch)
     voice_requested = any(is_voice_command(item.get_plaintext()) for item in batch)
+    latest_text = latest.get_plaintext()
     mode = _choose_reply_mode(
         voice_input=voice_input, voice_requested=voice_requested,
-        voice_invited=is_voice_invitation(latest.get_plaintext()),
+        voice_invited=is_voice_invitation(latest_text),
+        sticker_invited=is_sticker_invitation(latest_text),
     )
     lock = _conversation_locks.setdefault(key, asyncio.Lock())
 
