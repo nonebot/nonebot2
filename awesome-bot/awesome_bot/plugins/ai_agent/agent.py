@@ -573,6 +573,11 @@ async def _reply_to_messages(
             "\n这批只有表情。结合前文判断表情本身是否在提问、邀请、接话或表达感受。"
             f"能自然接话就简短回应，只有情绪回应或话题收尾时可以只输出 {_NO_REPLY}。"
         )
+    elif isinstance(event, PrivateMessageEvent):
+        prompt += (
+            "\n私聊里的实际问题、请求和正常交流照常回复。"
+            f"这批话只是随口试探、重复起哄或已经聊完时，可以只输出 {_NO_REPLY}。"
+        )
     if mode == "auto_voice":
         prompt += (
             "\n你可以用语音。对方邀请你发语音时，按熟悉程度和当前场合决定这次愿不愿意发。"
@@ -708,6 +713,11 @@ async def _generate_reply(
         if sticker is not None:
             caption = "" if text in {_NO_REPLY, _TEXT_BURST_PREFIX} else text
             return caption, mentions, False, sticker
+        if (
+            text == _NO_REPLY and isinstance(event, PrivateMessageEvent) and not must_reply
+            and not any(is_voice_command(item.get_plaintext()) for item in batch)
+        ):
+            return None
         if text not in {"", _NO_REPLY, _TEXT_BURST_PREFIX}:
             return text, mentions, speak, sticker
     return unavailable

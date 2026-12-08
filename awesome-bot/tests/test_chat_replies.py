@@ -536,12 +536,13 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
             [call.kwargs["_timeout"] for call in calls], [0.1, 2.0, 2.0, 2.0],
         )
 
-    async def test_only_sticker_reactions_can_go_unanswered(self) -> None:
+    async def test_private_replies_can_skip_reactions_and_empty_probes(self) -> None:
         sticker = Message(MessageSegment("mface", {"summary": "笑哭"}))
+        probe = Message("来来来，又要验身份了")
         question = Message("你喜欢哪个？") + sticker
         bot = Mock(send=AsyncMock())
         answer = AsyncMock(
-            side_effect=[("<NO_REPLY>", [], None), ("第一个呀", [], None)],
+            side_effect=[("<NO_REPLY>", [], None)] * 2 + [("第一个呀", [], None)],
         )
         personality = Mock(hints=Mock(return_value=()))
         with (
@@ -557,17 +558,18 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
             ),
             patch.object(agent, "random", return_value=0.75),
         ):
-            for message in (sticker, question):
+            for message in (sticker, probe, question):
                 event = PrivateMessageEvent.model_construct(
                     self_id=123, user_id=555, message_id=10, time=int(time()),
                     message=message, original_message=message, sub_type="friend",
                 )
                 await agent._reply_directly(bot, [event], {}, "private:555")
 
-        reaction, question = (call.args[1] for call in answer.await_args_list)
+        reaction, probe, question = (call.args[1] for call in answer.await_args_list)
         self.assertIn("<NO_REPLY>", reaction[0]["content"])
         self.assertIn("[表情包：笑哭]", reaction[-1]["content"])
-        self.assertNotIn("<NO_REPLY>", question[0]["content"])
+        self.assertIn("只是随口试探", probe[0]["content"])
+        self.assertIn("实际问题、请求和正常交流照常回复", question[0]["content"])
         self.assertIn("你喜欢哪个？", question[-1]["content"])
         bot.send.assert_awaited_once()
         self.assertEqual(bot.send.await_args.args[1].extract_plain_text(), "第一个呀")
