@@ -26,6 +26,16 @@ with patch("nonebot.get_plugin_config", side_effect=lambda model: model()):
 
 
 class StickerVisionTests(IsolatedAsyncioTestCase):
+    def test_native_face_uses_the_name_from_the_received_payload(self) -> None:
+        direct = {"id": 53, "raw": {"faceText": None}, "faceText": "/蛋糕"}
+        for data, expected in (
+            ({"id": 351, "raw": {"faceText": "[敲敲]"}}, "[QQ表情：敲敲]"),
+            (direct, "[QQ表情：蛋糕]"),
+            ({"id": 9, "raw": {"faceText": None}}, "[QQ表情]"),
+        ):
+            with self.subTest(data=data):
+                self.assertEqual(stickers.media_hint("face", data), expected)
+
     def test_static_and_animated_images_are_encoded_as_ordered_frames(self) -> None:
         colors = [(255, 0, 0), (0, 255, 0), (0, 0, 255)]
         jpeg_tolerance = 6

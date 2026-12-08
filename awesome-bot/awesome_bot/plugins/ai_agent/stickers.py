@@ -80,6 +80,17 @@ def _summary(data: dict) -> str:
     return "" if summary in _GENERIC_LABELS else summary
 
 
+def _native_face_label(data: dict) -> str:
+    raw = data.get("raw")
+    embedded = raw.get("faceText") if isinstance(raw, dict) else None
+    for value in (embedded, data.get("faceText")):
+        if isinstance(value, str) and (
+            name := " ".join(value.split()).strip("[]【】/ ")
+        ):
+            return name[:40]
+    return ""
+
+
 def visual_segments(event: MessageEvent) -> list[MessageSegment]:
     images = [
         segment for segment in event.original_message
@@ -132,7 +143,8 @@ def split_group_sticker(text: str) -> tuple[str, str | None, str | None]:
 def media_hint(kind: str, data: dict) -> str:
     """从 OneBot 元数据取标签，普通图片没有视觉描述。"""
     if kind == "face":
-        return "[QQ表情]"
+        name = _native_face_label(data)
+        return f"[QQ表情：{name}]" if name else "[QQ表情]"
     if kind == "video":
         return "[视频]"
     if kind not in {"mface", "image"}:

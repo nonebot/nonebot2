@@ -421,8 +421,8 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         bot.send.assert_awaited_once()
         self.assertEqual(bot.send.await_args.args[1].extract_plain_text(), "第一个呀")
 
-    async def test_vision_description_of_native_face_reaches_the_agent(self) -> None:
-        face = MessageSegment("face", {"id": "53", "raw": {"faceText": None}})
+    async def test_native_face_name_and_vision_reach_the_agent(self) -> None:
+        face = MessageSegment("face", {"id": "351", "raw": {"faceText": "[敲敲]"}})
         question = Message("这个表情包什么意思")
         message = face + question
         event = PrivateMessageEvent.model_construct(
@@ -434,8 +434,9 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
             "original_message": question,
             "reply": SimpleNamespace(message=Message(face)),
         })
-        answer = AsyncMock(return_value=("这是蛋糕，常用来庆生", [], None))
-        visual = AsyncMock(return_value="画面是一块插着蜡烛的粉色蛋糕")
+        answer = AsyncMock(return_value=("像是轻轻敲一下，提醒你看消息", [], None))
+        description = "视觉模型识别出的动作"
+        visual = AsyncMock(side_effect=[description, None])
         personality = Mock(hints=Mock(return_value=()))
         with (
             patch.object(agent, "_answer", answer),
@@ -457,8 +458,10 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
             self.assertEqual(call.args[1], face)
         self.assertEqual(answer.await_count, 2)
         for call in answer.await_args_list:
-            self.assertIn("画面是一块插着蜡烛的粉色蛋糕", call.args[1][-1]["content"])
+            self.assertIn("[QQ表情：敲敲]", call.args[1][-1]["content"])
             self.assertIn("这个表情包什么意思", call.args[1][-1]["content"])
+        self.assertIn(description, answer.await_args_list[0].args[1][-1]["content"])
+        self.assertNotIn(description, answer.await_args_list[1].args[1][-1]["content"])
 
     async def test_busy_admin_gets_a_reply_when_the_model_remains_silent(self) -> None:
         message = Message(MessageSegment.face(182))
