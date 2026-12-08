@@ -14,21 +14,27 @@ from .chroma.memories import upsert_memory
 from .chroma.messages import search_messages
 from .config import Config
 from .mysql.connection import mysql_pool
-from .mysql.queries import can_reply_to_group_message, find_recent_group_messages_by_sender
+from .mysql.queries import (
+    can_reply_to_group_message,
+    find_recent_group_messages_by_sender,
+    get_recent_message_ids,
+)
 from .mysql.queries import get_message_by_id as get_message_by_id_mysql
-from .mysql.queries import get_recent_message_ids
 from .redis.messages import get_recent_messages
 from .schemas import ConversationScope, MemoryHit
 
 config = get_plugin_config(Config)
 
 __all__ = [
-    "ConversationScope", "MemoryHit", "index_memory", "search_memories",
-    "delete_memory_index",
-    "search_chat_messages",
-    "get_recent_messages",
-    "find_recent_group_messages_by_sender",
+    "ConversationScope",
+    "MemoryHit",
     "can_reply_to_group_message",
+    "delete_memory_index",
+    "find_recent_group_messages_by_sender",
+    "get_recent_messages",
+    "index_memory",
+    "search_chat_messages",
+    "search_memories",
 ]
 
 
@@ -59,7 +65,9 @@ async def index_memory(scope: ConversationScope, memory_id: int) -> None:
 
 
 async def search_memories(
-    scope: ConversationScope, query: str, top_k: int = 5,
+    scope: ConversationScope,
+    query: str,
+    top_k: int = 5,
 ) -> list[MemoryHit]:
     """返回当前会话内仍然有效的记忆；distance 越小越接近，不是概率。"""
     hits = await search_index(scope, query, top_k)
@@ -70,6 +78,7 @@ async def search_memories(
             valid.append(hit)
         # 缺失、已失效或正文已更新的索引不返回；更新记忆后需重新 index_memory。
     return valid
+
 
 async def search_chat_messages(
     scope: ConversationScope,
@@ -94,13 +103,18 @@ async def search_chat_messages(
         raise ValueError("查询内容不能为空")
     # 先由 MySQL 确定会话内的可见消息，再在限定窗口里做语义排序。
     message_record_ids = await get_recent_message_ids(
-        scope, config.rag_recent_message_limit, exclude_message_id=exclude_message_id,
+        scope,
+        config.rag_recent_message_limit,
+        exclude_message_id=exclude_message_id,
     )
     if not message_record_ids:
         return []
     eligible = set(message_record_ids)
     result = await search_messages(
-        scope=scope, query=query, top_k=top_k, message_record_ids=message_record_ids,
+        scope=scope,
+        query=query,
+        top_k=top_k,
+        message_record_ids=message_record_ids,
     )
     logger.debug(
         "[RAG:{}] 向量召回 ids={} distances={}",
@@ -118,13 +132,15 @@ async def search_chat_messages(
     messages = []
     seen = set()
     for rank, (metadata, document, distance) in enumerate(
-        zip(metadatas, documents, distances), start=1,
+        zip(metadatas, documents, distances),
+        start=1,
     ):
         vector_id = vector_ids[rank - 1] if rank <= len(vector_ids) else None
         if not metadata or metadata.get("record_type") != "message":
             logger.debug(
                 "[RAG:{}] 过滤向量 id={}：缺少消息类型元数据或不是消息记录",
-                trace_id, vector_id,
+                trace_id,
+                vector_id,
             )
             continue
         message_record_id = int(metadata["message_record_id"])
@@ -132,7 +148,9 @@ async def search_chat_messages(
             continue
         if message_record_id in seen:
             logger.debug(
-                "[RAG:{}] 过滤重复记录 id={}", trace_id, message_record_id,
+                "[RAG:{}] 过滤重复记录 id={}",
+                trace_id,
+                message_record_id,
             )
             continue
         seen.add(message_record_id)
@@ -143,40 +161,48 @@ async def search_chat_messages(
         if row is None:
             logger.debug(
                 "[RAG:{}] 过滤记录 id={}：当前范围内不存在有效原文，可能已删除或撤回",
-                trace_id, message_record_id,
+                trace_id,
+                message_record_id,
             )
             continue
         if not row["text_content"]:
             logger.debug(
-                "[RAG:{}] 过滤记录 id={}：原文没有文字", trace_id, message_record_id,
+                "[RAG:{}] 过滤记录 id={}：原文没有文字",
+                trace_id,
+                message_record_id,
             )
             continue
         if row["text_content"].strip() != document:
             # 正文已经变更的索引不能继续当作有效检索命中。
             logger.debug(
                 "[RAG:{}] 过滤记录 id={}：向量中的正文与 MySQL 不一致",
-                trace_id, message_record_id,
+                trace_id,
+                message_record_id,
             )
             continue
 
-        messages.append({
-            "trace_id": trace_id,
-            "vector_id": vector_id,
-            "self_id": scope.self_id,
-            "message_type": scope.message_type,
-            "conversation_id": scope.conversation_id,
-            "source_table": (
-                "group_messages" if scope.message_type == "group" else "private_messages"
-            ),
-            "message_record_id": row["id"],
-            "message_id": row["message_id"],
-            "user_id": row["user_id"],
-            "content": row["text_content"],
-            "time": row["time"],
-            "direction": row["direction"],
-            "vector_distance": distance,
-            "retrieval_rank": rank,
-        })
+        messages.append(
+            {
+                "trace_id": trace_id,
+                "vector_id": vector_id,
+                "self_id": scope.self_id,
+                "message_type": scope.message_type,
+                "conversation_id": scope.conversation_id,
+                "source_table": (
+                    "group_messages"
+                    if scope.message_type == "group"
+                    else "private_messages"
+                ),
+                "message_record_id": row["id"],
+                "message_id": row["message_id"],
+                "user_id": row["user_id"],
+                "content": row["text_content"],
+                "time": row["time"],
+                "direction": row["direction"],
+                "vector_distance": distance,
+                "retrieval_rank": rank,
+            }
+        )
     for final_rank, item in enumerate(messages, start=1):
         logger.debug(
             "[RAG:{}] 最终第{}名 vector_id={} table={} conversation={} "
@@ -197,6 +223,9 @@ async def search_chat_messages(
         )
     logger.info(
         "[RAG:{}] 检索完成：窗口 {} 条，召回 {} 条，返回 {} 条",
-        trace_id, len(message_record_ids), len(metadatas), len(messages),
+        trace_id,
+        len(message_record_ids),
+        len(metadatas),
+        len(messages),
     )
     return messages

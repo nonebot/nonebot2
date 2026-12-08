@@ -30,8 +30,30 @@ _VOICE_INVITATION = re.compile(
     r")"
 )
 _VOICE_INVITATION_SUFFIXES = (
-    "吗", "嘛", "么", "吧", "呀", "呗", "好吗", "行吗", "可以吗", "听听", "给我",
-    "我", "一下", "两句", "说说", "念", "消息", "，", ",", "。", "！", "!", "？", "?",
+    "吗",
+    "嘛",
+    "么",
+    "吧",
+    "呀",
+    "呗",
+    "好吗",
+    "行吗",
+    "可以吗",
+    "听听",
+    "给我",
+    "我",
+    "一下",
+    "两句",
+    "说说",
+    "念",
+    "消息",
+    "，",
+    ",",
+    "。",
+    "！",
+    "!",
+    "？",
+    "?",
 )
 _VOICE_CAPABILITY_DENIAL = re.compile(
     r"(?:功能|能力|权限|语音服务|语音回复|TTS)[^。！？!?\n]{0,8}"
@@ -85,7 +107,7 @@ def is_voice_invitation(text: str) -> bool:
     match = _VOICE_INVITATION.match(text)
     if match is None:
         return False
-    tail = text[match.end():].lstrip()
+    tail = text[match.end() :].lstrip()
     return bool(match["request"] or match["listen"] or match["short"]) or (
         not tail or tail.startswith(_VOICE_INVITATION_SUFFIXES)
     )

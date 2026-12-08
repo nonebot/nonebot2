@@ -229,7 +229,8 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
         end = start + timedelta(hours=2)
         with (
             patch.object(
-                routine, "busy_focus_end",
+                routine,
+                "busy_focus_end",
                 side_effect=lambda _, moment: end if start <= moment < end else None,
             ),
             patch.object(routine, "meals_for", return_value=()),
@@ -239,7 +240,10 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
             due = int(end.timestamp())
             self.assertEqual(appointments._due_appointments(1001, due), [])
             accepted = await appointments.appointment_reply(
-                1001, 551, "好", now + timedelta(minutes=1),
+                1001,
+                551,
+                "好",
+                now + timedelta(minutes=1),
             )
         self.assertIn("我来找你", accepted)
         self.assertEqual(appointments._due_appointments(1001, due), [(551, due)])
@@ -277,7 +281,8 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
                 appointments.appointment_reply(1001, 551, "有空吗", now),
             )
             self.assertCountEqual(
-                replies, ["", "我手头有件事得忙完，今天11:00我来找你哈"],
+                replies,
+                ["", "我手头有件事得忙完，今天11:00我来找你哈"],
             )
             acknowledged = await appointments.appointment_reply(1001, 551, "好", now)
             self.assertEqual(acknowledged, "")
@@ -289,7 +294,10 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
         now = datetime(2026, 12, 8, 12, tzinfo=daily_life.BEIJING_TIME)
         message = Message("我刚下班")
         admin = PrivateMessageEvent.model_construct(
-            self_id=1001, user_id=551, sub_type="friend", message=message,
+            self_id=1001,
+            user_id=551,
+            sub_type="friend",
+            message=message,
         )
         other = admin.model_copy(update={"user_id": 552})
         matcher = Mock(finish=AsyncMock())
@@ -300,7 +308,9 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
             patch.object(appointments, "busy_focus_end", return_value=None),
             patch.object(appointments, "busy_reason", return_value="在吃饭"),
             patch.object(
-                appointments, "is_admin_private", side_effect=lambda e: e is admin,
+                appointments,
+                "is_admin_private",
+                side_effect=lambda e: e is admin,
             ),
             patch.object(appointments, "datetime") as clock,
         ):
@@ -320,31 +330,42 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
     async def test_only_admin_can_use_the_urgent_call_during_focus(self) -> None:
         call = Message("快来快来！")
         private = PrivateMessageEvent.model_construct(
-            self_id=1001, user_id=551, sub_type="friend", message=call,
+            self_id=1001,
+            user_id=551,
+            sub_type="friend",
+            message=call,
         )
         group = GroupMessageEvent.model_construct(
-            self_id=1001, user_id=551, message=call, original_message=call,
+            self_id=1001,
+            user_id=551,
+            message=call,
+            original_message=call,
         )
         old_call = Message("快来！")
         with (
             patch.object(appointments.config, "muse_auto_life_enabled", new=True),
             patch.object(appointments, "busy_focus_end", return_value=Mock()),
             patch.object(
-                appointments, "is_admin_private",
+                appointments,
+                "is_admin_private",
                 side_effect=lambda e: e.user_id == private.user_id,
             ),
             patch.object(
-                appointments, "is_admin_message",
+                appointments,
+                "is_admin_message",
                 side_effect=lambda e: e.user_id == private.user_id,
             ),
         ):
             for event in (
-                private, group,
+                private,
+                group,
                 private.model_copy(update={"message": Message("/快来")}),
-                group.model_copy(update={
-                    "message": old_call,
-                    "original_message": MessageSegment.at(1001) + old_call,
-                }),
+                group.model_copy(
+                    update={
+                        "message": old_call,
+                        "original_message": MessageSegment.at(1001) + old_call,
+                    }
+                ),
             ):
                 state = {}
                 await appointments.mark_chat_availability(event, state)
@@ -352,10 +373,15 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
             for event in (
                 private.model_copy(update={"user_id": 552}),
                 group.model_copy(update={"user_id": 552}),
-                group.model_copy(update={
-                    "message": old_call, "original_message": old_call,
-                }),
-                group.model_copy(update={"original_message": MessageSegment.at(552) + call}),
+                group.model_copy(
+                    update={
+                        "message": old_call,
+                        "original_message": old_call,
+                    }
+                ),
+                group.model_copy(
+                    update={"original_message": MessageSegment.at(552) + call}
+                ),
             ):
                 state = {}
                 await appointments.mark_chat_availability(event, state)

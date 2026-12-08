@@ -27,7 +27,12 @@ STICKER_TOOL_NAME = "select_sticker"
 Sticker = int | Path | MemeSticker
 # Labels for the small selection of QQ reactions offered by the sending tool.
 _SEND_FACE_LABELS = {
-    99: "鼓掌", 182: "笑哭", 201: "点赞", 222: "抱抱", 264: "捂脸", 319: "比心",
+    99: "鼓掌",
+    182: "笑哭",
+    201: "点赞",
+    222: "抱抱",
+    264: "捂脸",
+    319: "比心",
 }
 _DIRECTORY = Path(__file__).resolve().parents[3] / "data" / "stickers"
 _EXTENSIONS = {".png", ".gif", ".jpg", ".jpeg", ".webp"}
@@ -57,8 +62,10 @@ def is_sticker_invitation(text: str) -> bool:
 
 def is_sticker(kind: str, data: dict) -> bool:
     return kind == "mface" or (
-        kind == "image" and (
-            bool(data.get("emoji_id")) or str(data.get("sub_type")) in {"1", "7"}
+        kind == "image"
+        and (
+            bool(data.get("emoji_id"))
+            or str(data.get("sub_type")) in {"1", "7"}
             or str(data.get("file", "")).lower().endswith(".gif")
         )
     )
@@ -66,7 +73,8 @@ def is_sticker(kind: str, data: dict) -> bool:
 
 def is_sticker_reaction(segments: Sequence[MessageSegment]) -> bool:
     content = [
-        segment for segment in segments
+        segment
+        for segment in segments
         if segment.type != "text" or segment.data.get("text", "").strip()
     ]
     return bool(content) and all(
@@ -93,14 +101,11 @@ def _native_face_label(data: dict) -> str:
 
 def visual_segments(event: MessageEvent) -> list[MessageSegment]:
     images = [
-        segment for segment in event.original_message
-        if segment.type in _VISUAL_TYPES
+        segment for segment in event.original_message if segment.type in _VISUAL_TYPES
     ]
     if images or event.reply is None:
         return images
-    return [
-        segment for segment in event.reply.message if segment.type in _VISUAL_TYPES
-    ]
+    return [segment for segment in event.reply.message if segment.type in _VISUAL_TYPES]
 
 
 def native_face_id(data: dict) -> str | None:
@@ -125,7 +130,10 @@ def cached_sticker_description(self_id: str, kind: str, data: dict) -> str | Non
 
 
 def remember_sticker_description(
-    self_id: str, kind: str, data: dict, description: str,
+    self_id: str,
+    kind: str,
+    data: dict,
+    description: str,
 ) -> None:
     if key := _media_key(self_id, kind, data):
         _recent_descriptions[key] = description
@@ -137,7 +145,7 @@ def split_group_sticker(text: str) -> tuple[str, str | None, str | None]:
     match = _GROUP_STICKER.search(text)
     if match is None:
         return text, None, None
-    return text[:match.start()].rstrip(), match[1], match[2]
+    return text[: match.start()].rstrip(), match[1], match[2]
 
 
 def media_hint(kind: str, data: dict) -> str:
@@ -160,7 +168,9 @@ def media_hints(segments: Sequence[MessageSegment]) -> str:
 
 
 def sticker_catalog(
-    directory: Path = _DIRECTORY, *, event: MessageEvent | None = None,
+    directory: Path = _DIRECTORY,
+    *,
+    event: MessageEvent | None = None,
 ) -> dict[str, Sticker]:
     catalog: dict[str, Sticker] = {f"qq_{face}": face for face in _SEND_FACE_LABELS}
     if event is not None:
@@ -233,10 +243,9 @@ def _read_image(path: Path) -> bytes | None:
         return None
     if len(data) > _MAX_BYTES:
         return None
-    if (
-        data.startswith((b"\x89PNG\r\n\x1a\n", b"GIF87a", b"GIF89a", b"\xff\xd8\xff"))
-        or (data.startswith(b"RIFF") and data[8:12] == b"WEBP")
-    ):
+    if data.startswith(
+        (b"\x89PNG\r\n\x1a\n", b"GIF87a", b"GIF89a", b"\xff\xd8\xff")
+    ) or (data.startswith(b"RIFF") and data[8:12] == b"WEBP"):
         return data
     return None
 

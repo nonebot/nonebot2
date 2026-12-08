@@ -46,11 +46,16 @@ class QQTransportTests(IsolatedAsyncioTestCase):
         with (
             patch.object(self.bot, "send", new_callable=AsyncMock) as send,
             patch.object(
-                transport.asyncio, "sleep", new=AsyncMock(side_effect=reconnect),
+                transport.asyncio,
+                "sleep",
+                new=AsyncMock(side_effect=reconnect),
             ),
         ):
             delivered = await transport.send_chat_message(
-                self.bot, self.event, self.message, _timeout=0.5,
+                self.bot,
+                self.event,
+                self.message,
+                _timeout=0.5,
             )
         self.assertTrue(delivered)
         send.assert_awaited_once()
@@ -59,7 +64,9 @@ class QQTransportTests(IsolatedAsyncioTestCase):
         self.assertLessEqual(send.await_args.kwargs["_timeout"], 0.5)
 
     async def test_configured_http_transport_still_sends_without_waiting(self) -> None:
-        self.adapter.onebot_config.onebot_api_roots[self.bot.self_id] = "http://localhost"
+        self.adapter.onebot_config.onebot_api_roots[self.bot.self_id] = (
+            "http://localhost"
+        )
         with patch.object(self.bot, "send", new_callable=AsyncMock) as send:
             self.assertTrue(
                 await transport.send_chat_message(self.bot, self.event, self.message),

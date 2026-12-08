@@ -56,13 +56,19 @@ async def _sources(values: dict, ids: set[int], *, platform_ids: bool) -> list[d
 
 
 async def load_sources(
-    scope: ConversationScope, user_id: str, message_ids: set[int],
+    scope: ConversationScope,
+    user_id: str,
+    message_ids: set[int],
 ) -> list[dict]:
     return await _sources(_owner(scope, user_id), message_ids, platform_ids=True)
 
 
 async def list_memories(
-    scope: ConversationScope, user_id: str, *, limit: int = 20, offset: int = 0,
+    scope: ConversationScope,
+    user_id: str,
+    *,
+    limit: int = 20,
+    offset: int = 0,
 ) -> list[dict]:
     rows = await mysql_pool.fetch_all(
         """
@@ -87,8 +93,12 @@ async def _change_status(values: dict, memory_id: int, status: str) -> None:
         WHERE id = :memory_id AND conversation_id = :conversation_id
           AND user_id = :user_id AND status = 'active'
         """,
-        {"conversation_id": values["conversation_id"], "user_id": values["user_id"],
-         "memory_id": memory_id, "status": status},
+        {
+            "conversation_id": values["conversation_id"],
+            "user_id": values["user_id"],
+            "memory_id": memory_id,
+            "status": status,
+        },
     )
 
 
@@ -103,7 +113,9 @@ async def forget_memory(scope: ConversationScope, user_id: str, memory_id: int) 
 
 
 async def recall_message(
-    scope: ConversationScope, user_id: str, message_id: int,
+    scope: ConversationScope,
+    user_id: str,
+    message_id: int,
 ) -> list[int]:
     """撤回原文和失效其关联记忆在同一事务内完成。"""
     values = _owner(scope, user_id)
@@ -135,8 +147,11 @@ async def recall_message(
             WHERE s.conversation_id = :conversation_id AND s.private_message_id = :source_id
               AND m.user_id = :user_id AND m.status = 'active'
             """,
-            {"conversation_id": scope.conversation_id, "source_id": source_id,
-             "user_id": user_id},
+            {
+                "conversation_id": scope.conversation_id,
+                "source_id": source_id,
+                "user_id": user_id,
+            },
         )
         memory_ids = [int(row["id"]) for row in rows]
         for memory_id in memory_ids:
@@ -145,15 +160,21 @@ async def recall_message(
 
 
 async def _active_memory(values: dict, memory_id: int) -> bool:
-    return await mysql_pool.fetch_val(
-        """
+    return (
+        await mysql_pool.fetch_val(
+            """
         SELECT id FROM memories
         WHERE id = :memory_id AND conversation_id = :conversation_id
           AND user_id = :user_id AND status = 'active'
         """,
-        {"conversation_id": values["conversation_id"], "user_id": values["user_id"],
-         "memory_id": memory_id},
-    ) is not None
+            {
+                "conversation_id": values["conversation_id"],
+                "user_id": values["user_id"],
+                "memory_id": memory_id,
+            },
+        )
+        is not None
+    )
 
 
 async def save_memory(
@@ -172,7 +193,9 @@ async def save_memory(
         await _lock_owner(values)
         sources = await _sources(values, source_ids, platform_ids=False)
         if not sources or {row["id"] for row in sources} != source_ids:
-            raise ValueError("Memory sources are missing or outside this private conversation")
+            raise ValueError(
+                "Memory sources are missing or outside this private conversation"
+            )
         if replace_id is not None and not await _active_memory(values, replace_id):
             raise ValueError("The memory to correct is no longer active")
 
@@ -210,8 +233,11 @@ async def save_memory(
             ON DUPLICATE KEY UPDATE id = id
             """,
             [
-                {"memory_id": memory_id, "conversation_id": scope.conversation_id,
-                 "source_id": source_id}
+                {
+                    "memory_id": memory_id,
+                    "conversation_id": scope.conversation_id,
+                    "source_id": source_id,
+                }
                 for source_id in sorted(source_ids)
             ],
         )

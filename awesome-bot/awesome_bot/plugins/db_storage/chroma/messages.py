@@ -33,19 +33,22 @@ async def upsert_message(
             ids=[identifier],
             documents=[content],
             embeddings=vectors,
-            metadatas=[{
-                "record_type": "message",
-                "self_id": scope.self_id,
-                "message_type": scope.message_type,
-                "conversation_id": str(scope.conversation_id),
-                "message_record_id": str(message_record_id),
-                "user_id": str(user_id),
-                "time": time,
-            }],
+            metadatas=[
+                {
+                    "record_type": "message",
+                    "self_id": scope.self_id,
+                    "message_type": scope.message_type,
+                    "conversation_id": str(scope.conversation_id),
+                    "message_record_id": str(message_record_id),
+                    "user_id": str(user_id),
+                    "time": time,
+                }
+            ],
         )
 
     await run(write)
     return True
+
 
 async def search_messages(
     scope: ConversationScope,
@@ -67,7 +70,12 @@ async def search_messages(
     def search(collection):
         count = collection.count()
         if count == 0:
-            return {"ids": [[]], "documents": [[]], "metadatas": [[]], "distances": [[]]}
+            return {
+                "ids": [[]],
+                "documents": [[]],
+                "metadatas": [[]],
+                "distances": [[]],
+            }
         vectors = encode([query], query=True)
         results = collection.query(
             query_embeddings=vectors,

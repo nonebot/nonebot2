@@ -69,7 +69,9 @@ class GroupOpenerTests(IsolatedAsyncioTestCase):
         with (
             patch.object(self.opener, "_draft", new_callable=AsyncMock) as draft,
             patch.object(
-                group_opener.persona_config, "muse_auto_life_enabled", new=True,
+                group_opener.persona_config,
+                "muse_auto_life_enabled",
+                new=True,
             ),
             patch.object(group_opener, "busy_focus_end", return_value=Mock()),
         ):

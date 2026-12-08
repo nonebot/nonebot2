@@ -6,13 +6,19 @@ from typing import Any, Literal
 
 from nonebot import logger
 from nonebot.adapters import Bot as BaseBot
-from nonebot.adapters.onebot.v11 import Bot, Event, Message, MessageEvent, MessageSegment
+from nonebot.adapters.onebot.v11 import (
+    Bot,
+    Event,
+    Message,
+    MessageEvent,
+    MessageSegment,
+)
 from nonebot.compat import model_dump
 from nonebot.message import event_preprocessor
 
 from ..chroma.messages import upsert_message
-from ..schemas import ConversationScope
 from ..redis.messages import update_recent_messages
+from ..schemas import ConversationScope
 from .connection import mysql_pool
 from .conversations import get_or_create_conversation
 
@@ -21,7 +27,9 @@ async def save_private_message(data: dict[str, Any]) -> tuple[int, int]:
     """保存一条私聊，peer_id 始终是对方，user_id 始终是实际发送者。"""
     peer_id = str(data["peer_id"])
     conversation_id = await get_or_create_conversation(
-        self_id=str(data["self_id"]), message_type="private", user_id=peer_id,
+        self_id=str(data["self_id"]),
+        message_type="private",
+        user_id=peer_id,
     )
     return await _save_message(data, conversation_id, "private", peer_id)
 
@@ -30,14 +38,18 @@ async def save_group_message(data: dict[str, Any]) -> tuple[int, int]:
     """保存一条群消息；全群成员及机器人共用同一个会话。"""
     group_id = str(data["group_id"])
     conversation_id = await get_or_create_conversation(
-        self_id=str(data["self_id"]), message_type="group", group_id=group_id,
+        self_id=str(data["self_id"]),
+        message_type="group",
+        group_id=group_id,
     )
     return await _save_message(data, conversation_id, "group", group_id)
 
 
 async def _save_message(
-    data: dict[str, Any], conversation_id: int,
-    message_type: Literal["private", "group"], target_id: str,
+    data: dict[str, Any],
+    conversation_id: int,
+    message_type: Literal["private", "group"],
+    target_id: str,
 ) -> tuple[int, int]:
     """共用字段与 SQL，避免收到／发出、私聊／群聊重复编写保存逻辑。"""
     content = data["message"]
@@ -50,7 +62,8 @@ async def _save_message(
     else:
         message = Message(content)
     reply_id = next(
-        (int(seg.data["id"]) for seg in message if seg.type == "reply"), None,
+        (int(seg.data["id"]) for seg in message if seg.type == "reply"),
+        None,
     )
     stored_segments = []
     for seg in message:
@@ -72,11 +85,13 @@ async def _save_message(
         "raw_message": data.get("raw_message"),
         "font": data.get("font"),
         "sender": json.dumps(data["sender"], ensure_ascii=False)
-        if data.get("sender") is not None else None,
+        if data.get("sender") is not None
+        else None,
         "direction": data["direction"],
         "text_content": message.extract_plain_text(),
         "raw_event": json.dumps(data["raw_event"], ensure_ascii=False)
-        if data.get("raw_event") is not None else None,
+        if data.get("raw_event") is not None
+        else None,
         "reply_to_message_id": reply_id,
     }
     if message_type == "private":
@@ -87,7 +102,8 @@ async def _save_message(
         values["group_id"] = target_id
         values["anonymous"] = (
             json.dumps(data["anonymous"], ensure_ascii=False)
-            if data.get("anonymous") is not None else None
+            if data.get("anonymous") is not None
+            else None
         )
 
     # 表名、列名仅来自上面的固定代码；消息内容全部使用绑定参数。
@@ -109,14 +125,18 @@ async def _save_message(
         )
         record_id = await mysql_pool.fetch_val(
             query=f"SELECT id FROM {table} WHERE conversation_id = :conversation_id AND message_id = :message_id",
-            values={"conversation_id": conversation_id, "message_id": values["message_id"]},
+            values={
+                "conversation_id": conversation_id,
+                "message_id": values["message_id"],
+            },
         )
     if record_id is None:
         raise RuntimeError("消息保存后未找到内部 ID")
     record_id = int(record_id)
 
     scope = ConversationScope(
-        self_id=values["self_id"], conversation_id=conversation_id,
+        self_id=values["self_id"],
+        conversation_id=conversation_id,
         message_type=message_type,
     )
     await update_recent_messages(scope, target_id, record_id)
@@ -125,13 +145,19 @@ async def _save_message(
     try:
         indexed = await upsert_message(
             scope=scope,
-            message_record_id=record_id, content=values["text_content"],
-            user_id=values["user_id"], time=values["time"],
+            message_record_id=record_id,
+            content=values["text_content"],
+            user_id=values["user_id"],
+            time=values["time"],
         )
         if indexed:
-            logger.debug(f"消息向量索引成功：{message_type}/{record_id} ({data['direction']})")
+            logger.debug(
+                f"消息向量索引成功：{message_type}/{record_id} ({data['direction']})"
+            )
     except Exception:
-        logger.exception(f"消息已存入 MySQL，但向量索引失败：{message_type}/{record_id}")
+        logger.exception(
+            f"消息已存入 MySQL，但向量索引失败：{message_type}/{record_id}"
+        )
     return conversation_id, record_id
 
 
@@ -174,8 +200,11 @@ async def handle_message(event: Event):
 
 @Bot.on_called_api
 async def handle_sent_message(
-    bot: BaseBot, exception: Exception | None, api: str,
-    data: dict[str, Any], result: Any,
+    bot: BaseBot,
+    exception: Exception | None,
+    api: str,
+    data: dict[str, Any],
+    result: Any,
 ):
     """发送成功入口：不是另一个保存函数，仍调用统一的 save_message。"""
     if not isinstance(bot, Bot) or exception is not None:
@@ -211,12 +240,16 @@ async def handle_sent_message(
                 content = MessageSegment.text(content)
         record = {
             **detail,
-            "self_id": str(bot.self_id), "user_id": str(bot.self_id),
-            "message_type": kind, "message_id": result["message_id"],
-            "message": content, "direction": "outgoing",
+            "self_id": str(bot.self_id),
+            "user_id": str(bot.self_id),
+            "message_type": kind,
+            "message_id": result["message_id"],
+            "message": content,
+            "direction": "outgoing",
             "time": detail.get("time") if detail.get("time") is not None else sent_time,
             # 查询结果不伪装成收到的原始事件。
-            "post_type": None, "raw_event": None,
+            "post_type": None,
+            "raw_event": None,
             "sender": detail.get("sender") or {"user_id": int(bot.self_id)},
             "anonymous": detail.get("anonymous"),
         }

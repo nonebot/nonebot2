@@ -97,6 +97,7 @@ class GroupTopicReply:
 @dataclass
 class GroupTopic:
     """收集阶段等待消息停顿，生成阶段继续保留最近一批用于复判。"""
+
     events: deque[GroupMessageEvent] = field(
         default_factory=lambda: deque(maxlen=_TOPIC_MAX_MESSAGES)
     )
@@ -160,9 +161,8 @@ def parse_topic_reply(
     ):
         return None
     if (
-        (intent == "FOLLOW_UP" and (index not in followups or recipient == "PUBLIC"))
-        or (followups_only and intent != "FOLLOW_UP")
-    ):
+        intent == "FOLLOW_UP" and (index not in followups or recipient == "PUBLIC")
+    ) or (followups_only and intent != "FOLLOW_UP"):
         return None
     event = candidates[index]
     if recipient != "PUBLIC" and (
@@ -276,9 +276,15 @@ def group_message_audience(
         return "direct"
     if event.reply or any(segment.type == "at" for segment in event.original_message):
         return "mixed" if "小黎" in spoken or _OPEN_ADDRESS.search(spoken) else "other"
-    if _other_followups and (
-        event.self_id, event.group_id, event.message_id,
-    ) in _other_followups:
+    if (
+        _other_followups
+        and (
+            event.self_id,
+            event.group_id,
+            event.message_id,
+        )
+        in _other_followups
+    ):
         return "other"
     noise = _LOW_SIGNAL.fullmatch(text) or not any(char.isalnum() for char in text)
     return "noise" if noise else "open"

@@ -34,7 +34,10 @@ async def _wait_for_send_route(bot: Bot, deadline: float) -> bool:
 
 
 async def send_chat_message(
-    bot: Bot, event: MessageEvent, message: Message, **options: Any,
+    bot: Bot,
+    event: MessageEvent,
+    message: Message,
+    **options: Any,
 ) -> bool:
     """发送前若断线，在本次预算内短暂等待路由恢复，然后尝试一次发送。"""
     if not _has_send_route(bot):
@@ -52,11 +55,16 @@ async def send_chat_message(
     try:
         await bot.send(event, message, **options)
     except (
-        ApiNotAvailable, NetworkError, WebSocketClosed, WebSocketDisconnect,
+        ApiNotAvailable,
+        NetworkError,
+        WebSocketClosed,
+        WebSocketDisconnect,
     ) as error:
         # 连接异常时协议端可能已接收请求，重发有重复回复的风险。
         logger.warning(
-            "QQ 回复 {} 未确认发送成功 ({})", event.message_id, type(error).__name__,
+            "QQ 回复 {} 未确认发送成功 ({})",
+            event.message_id,
+            type(error).__name__,
         )
         return False
     return True

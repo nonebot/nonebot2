@@ -14,7 +14,9 @@ from .stickers import cached_sticker_description, media_hint
 storage = require("db_storage")
 
 
-def format_user_message(user_id, sender, content: str, timestamp: int, anonymous=None) -> str:
+def format_user_message(
+    user_id, sender, content: str, timestamp: int, anonymous=None
+) -> str:
     if isinstance(sender, str):
         sender = json.loads(sender)
     sender = sender or {}
@@ -30,8 +32,11 @@ def format_user_message(user_id, sender, content: str, timestamp: int, anonymous
 
 
 async def load_history(
-    event: MessageEvent, limit: int, max_chars: int,
-    *, batch_message_ids: Collection[int] = (),
+    event: MessageEvent,
+    limit: int,
+    max_chars: int,
+    *,
+    batch_message_ids: Collection[int] = (),
 ) -> list[ChatCompletionMessageParam]:
     group = isinstance(event, GroupMessageEvent)
     return await load_conversation_history(
@@ -56,11 +61,17 @@ async def load_conversation_history(
     batch_message_ids: Collection[int] = (),
 ) -> list[ChatCompletionMessageParam]:
     rows = await storage.api.get_recent_messages(
-        self_id=self_id, message_type=message_type, target_id=target_id,
-        current_message_id=current_message_id, limit=limit,
+        self_id=self_id,
+        message_type=message_type,
+        target_id=target_id,
+        current_message_id=current_message_id,
+        limit=limit,
     )
     return format_history(
-        rows, self_id=self_id, max_chars=max_chars, batch_message_ids=batch_message_ids,
+        rows,
+        self_id=self_id,
+        max_chars=max_chars,
+        batch_message_ids=batch_message_ids,
         include_group_addressing=message_type == "group",
     )
 
@@ -82,7 +93,10 @@ def _group_addressing(row: dict, segments: list[dict]) -> str:
 
 
 def format_history(
-    rows: list[dict], *, self_id: str, max_chars: int,
+    rows: list[dict],
+    *,
+    self_id: str,
+    max_chars: int,
     batch_message_ids: Collection[int] = (),
     include_group_addressing: bool = False,
 ) -> list[ChatCompletionMessageParam]:
@@ -103,22 +117,32 @@ def format_history(
         )
         for segment in segments:
             description = cached_sticker_description(
-                self_id, segment["type"], segment.get("data") or {},
+                self_id,
+                segment["type"],
+                segment.get("data") or {},
             )
             if description:
                 hints += f" [媒体识别：{description}]"
         if hints:
             content = f"{content} {hints}".strip()
         elif not content:
-            content = " ".join(f"[{seg['type']}]" for seg in segments if seg["type"] != "text")
+            content = " ".join(
+                f"[{seg['type']}]" for seg in segments if seg["type"] != "text"
+            )
         if not content:
             continue
-        if include_group_addressing and (addressing := _group_addressing(row, segments)):
+        if include_group_addressing and (
+            addressing := _group_addressing(row, segments)
+        ):
             content = f"{addressing} {content}"
         outgoing = row["direction"] == "outgoing" and str(row["user_id"]) == self_id
         if not outgoing:
             content = format_user_message(
-                row["user_id"], row["sender"], content, row["time"], row.get("anonymous"),
+                row["user_id"],
+                row["sender"],
+                content,
+                row["time"],
+                row.get("anonymous"),
             )
         if remaining <= 0:
             break
@@ -127,7 +151,7 @@ def format_history(
             marker = "…[上下文截断]"
             if remaining <= len(marker):
                 break
-            content = content[:remaining - len(marker)] + marker
+            content = content[: remaining - len(marker)] + marker
         if outgoing:
             history.append({"role": "assistant", "content": content})
         else:

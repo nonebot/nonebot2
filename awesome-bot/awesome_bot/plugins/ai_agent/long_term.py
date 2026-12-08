@@ -116,10 +116,14 @@ async def close_memory_tasks() -> None:
 
 async def private_scope(self_id: int, user_id: int) -> ConversationScope:
     conversation_id = await storage.conversations.get_or_create_conversation(
-        self_id=str(self_id), message_type="private", user_id=str(user_id),
+        self_id=str(self_id),
+        message_type="private",
+        user_id=str(user_id),
     )
     return ConversationScope(
-        self_id=str(self_id), conversation_id=conversation_id, message_type="private",
+        self_id=str(self_id),
+        conversation_id=conversation_id,
+        message_type="private",
     )
 
 
@@ -131,7 +135,9 @@ def _clean(content: str) -> str | None:
 
 
 async def _sync_index(
-    scope: ConversationScope, memory_id: int | None = None, removed: tuple[int, ...] = (),
+    scope: ConversationScope,
+    memory_id: int | None = None,
+    removed: tuple[int, ...] = (),
 ) -> None:
     """MySQL 提交后同步检索索引，索引失败时仍可读取原记录。"""
     try:
@@ -140,31 +146,46 @@ async def _sync_index(
         if memory_id is not None:
             await storage.api.index_memory(scope, memory_id)
     except Exception as exc:
-        logger.warning("长期记忆索引同步失败，继续以 MySQL 为准 ({})", type(exc).__name__)
+        logger.warning(
+            "长期记忆索引同步失败，继续以 MySQL 为准 ({})", type(exc).__name__
+        )
 
 
 async def _extract(sources: list[dict], existing: list[dict]) -> Extraction:
     messages = [
         {"role": "system", "content": _EXTRACTION_PROMPT},
-        {"role": "user", "content": json.dumps(
-            {"messages": sources, "existing": existing}, ensure_ascii=False,
-        )},
+        {
+            "role": "user",
+            "content": json.dumps(
+                {"messages": sources, "existing": existing},
+                ensure_ascii=False,
+            ),
+        },
     ]
     async with AsyncOpenAI(
-        api_key=config.chat_api_key, base_url=config.chat_base_url,
-        timeout=15.0, max_retries=0,
+        api_key=config.chat_api_key,
+        base_url=config.chat_base_url,
+        timeout=15.0,
+        max_retries=0,
     ) as client:
         if config.memory_structured_output:
             response = await client.chat.completions.parse(
-                model=config.chat_model, messages=messages, response_format=Extraction,
+                model=config.chat_model,
+                messages=messages,
+                response_format=Extraction,
             )
             return response.choices[0].message.parsed or Extraction(memories=[])
         response = await client.chat.completions.create(
-            model=config.chat_model, messages=messages,
+            model=config.chat_model,
+            messages=messages,
             extra_body=reasoning_options(config.chat_model),
         )
         choice = response.choices[0]
-        if choice.finish_reason != "stop" or choice.message.refusal or not choice.message.content:
+        if (
+            choice.finish_reason != "stop"
+            or choice.message.refusal
+            or not choice.message.content
+        ):
             return Extraction(memories=[])
         return Extraction.model_validate_json(choice.message.content)
 
@@ -178,7 +199,9 @@ async def _process(key: tuple[int, int], message_ids: set[int]) -> None:
             sources = [
                 {"id": row["id"], "text": text.strip()[:1000]}
                 for row in rows
-                if (text := row["text_content"]) and text.strip() and not _SECRET.search(text)
+                if (text := row["text_content"])
+                and text.strip()
+                and not _SECRET.search(text)
             ]
             if not sources:
                 return
@@ -195,7 +218,11 @@ async def _process(key: tuple[int, int], message_ids: set[int]) -> None:
                     continue
                 try:
                     memory_id, replaced = await db.save_memory(
-                        scope, user_id, content, draft.memory_type, evidence,
+                        scope,
+                        user_id,
+                        content,
+                        draft.memory_type,
+                        evidence,
                         replace_id=draft.replace_id,
                     )
                 except ValueError:
@@ -213,13 +240,20 @@ def queue_private_messages(events: list[PrivateMessageEvent]) -> None:
     if not config.memory_auto_enabled or not config.chat_api_key or not events:
         return
     eligible = [
-        event.message_id for event in events
-        if (text := event.get_plaintext().strip()) and not text.startswith("/") and not _SECRET.search(text)
+        event.message_id
+        for event in events
+        if (text := event.get_plaintext().strip())
+        and not text.startswith("/")
+        and not _SECRET.search(text)
     ]
     key = (events[0].self_id, events[0].user_id)
     loop = asyncio.get_running_loop()
     batch = _pending.get(key)
-    if batch is not None and batch.timer is not None and batch.timer.when() <= loop.time():
+    if (
+        batch is not None
+        and batch.timer is not None
+        and batch.timer.when() <= loop.time()
+    ):
         # 即使计时回调尚未运行，也要先结束上一段聊天。
         _submit_pending(key, batch)
         batch = None
@@ -244,7 +278,10 @@ def queue_private_messages(events: list[PrivateMessageEvent]) -> None:
 
 Action = Literal["remember", "list", "correct", "forget"]
 _COMMANDS: dict[str, Action] = {
-    "/记忆": "list", "/记住": "remember", "/纠正": "correct", "/忘记": "forget",
+    "/记忆": "list",
+    "/记住": "remember",
+    "/纠正": "correct",
+    "/忘记": "forget",
 }
 
 
@@ -256,7 +293,11 @@ def _action(text: str) -> tuple[Action, str] | None:
     argument = args[0] if args else ""
     if action := _COMMANDS.get(command):
         return action, argument
-    natural = re.fullmatch(r"(?:请)?(?:帮我记住|记住(?=我|[ ：:，,]))[ ：:，,]*(.*)", text.strip(), re.S)
+    natural = re.fullmatch(
+        r"(?:请)?(?:帮我记住|记住(?=我|[ ：:，,]))[ ：:，,]*(.*)",
+        text.strip(),
+        re.DOTALL,
+    )
     return ("remember", natural[1]) if natural else None
 
 
@@ -269,7 +310,9 @@ memory_command = on_message(rule=_is_memory_command, priority=9, block=True)
 
 
 async def _manage(
-    event: PrivateMessageEvent, action: Action, argument: str,
+    event: PrivateMessageEvent,
+    action: Action,
+    argument: str,
 ) -> str:
     scope = await private_scope(event.self_id, event.user_id)
     user_id = str(event.user_id)
@@ -308,7 +351,11 @@ async def _manage(
         return "这条消息还没有可用的记录，请重发一次。"
     try:
         memory_id, replaced = await db.save_memory(
-            scope, user_id, content, "fact", {row["id"] for row in sources},
+            scope,
+            user_id,
+            content,
+            "fact",
+            {row["id"] for row in sources},
             replace_id=replace_id,
         )
     except ValueError:
@@ -340,7 +387,9 @@ async def recall_memory_source(event: FriendRecallNoticeEvent) -> None:
     try:
         scope = await private_scope(event.self_id, event.user_id)
         removed = await db.recall_message(scope, str(event.user_id), event.message_id)
-        await invalidate_recent_messages(scope.self_id, scope.message_type, str(event.user_id))
+        await invalidate_recent_messages(
+            scope.self_id, scope.message_type, str(event.user_id)
+        )
         if removed:
             _start(_sync_index(scope, removed=tuple(removed)))
     except Exception as exc:

@@ -36,16 +36,21 @@ class PersonaMemoryTests(IsolatedAsyncioTestCase):
         )
         other = event.model_copy(update={"user_id": 552, "message_id": 35})
         settings = SimpleNamespace(
-            muse_api_token="test", muse_api_url="http://muse.local",
+            muse_api_token="test",
+            muse_api_url="http://muse.local",
             xiaoli_trusted_qq_users={"551", "552"},
         )
         actual_client = httpx.AsyncClient
 
         def make_client(
-            base_url: str, headers: dict[str, str], timeout: float,
+            base_url: str,
+            headers: dict[str, str],
+            timeout: float,
         ) -> httpx.AsyncClient:
             return actual_client(
-                base_url=base_url, headers=headers, timeout=timeout,
+                base_url=base_url,
+                headers=headers,
+                timeout=timeout,
                 transport=httpx.MockTransport(request_handler),
             )
 

@@ -151,7 +151,6 @@ scope = storage.api.ConversationScope(
 await storage.api.index_memory(scope, memory_id)
 hits = await storage.api.search_memories(scope, "之前聊过的兴趣爱好", top_k=5)
 # [hit.model_dump() for hit in hits] 可作为 Agent 工具结果。
-
 ```
 
 `index_memory` 从 MySQL 读取当前会话内仍然有效的记忆，再写入 Chroma；相同 ID 重试会更新。

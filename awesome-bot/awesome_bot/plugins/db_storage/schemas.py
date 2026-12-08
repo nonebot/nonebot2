@@ -17,5 +17,3 @@ class MemoryHit(BaseModel):
     memory_id: int
     content: str
     distance: float
-
-

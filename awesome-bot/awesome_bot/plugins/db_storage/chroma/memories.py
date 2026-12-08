@@ -6,11 +6,13 @@ from .embeddings import encode
 
 
 def scope_filter(scope: ConversationScope) -> dict:
-    return {"$and": [
-        {"self_id": scope.self_id},
-        {"conversation_id": str(scope.conversation_id)},
-        {"message_type": scope.message_type},
-    ]}
+    return {
+        "$and": [
+            {"self_id": scope.self_id},
+            {"conversation_id": str(scope.conversation_id)},
+            {"message_type": scope.message_type},
+        ]
+    }
 
 
 def record_id(scope: ConversationScope, memory_id: int) -> str:
@@ -24,19 +26,27 @@ async def upsert_memory(scope: ConversationScope, memory_id: int, content: str) 
 
     def write(collection):
         collection.upsert(
-            ids=[identifier], documents=[content], embeddings=encode([content]),
-            metadatas=[{
-                "record_type": "memory",
-                "self_id": scope.self_id, "conversation_id": str(scope.conversation_id),
-                "message_type": scope.message_type, "memory_id": str(memory_id),
-            }],
+            ids=[identifier],
+            documents=[content],
+            embeddings=encode([content]),
+            metadatas=[
+                {
+                    "record_type": "memory",
+                    "self_id": scope.self_id,
+                    "conversation_id": str(scope.conversation_id),
+                    "message_type": scope.message_type,
+                    "memory_id": str(memory_id),
+                }
+            ],
         )
 
     await run(write)
 
 
 async def search_memories(
-    scope: ConversationScope, query: str, top_k: int = 10,
+    scope: ConversationScope,
+    query: str,
+    top_k: int = 10,
 ) -> list[MemoryHit]:
     if not isinstance(query, str) or not query.strip():
         raise ValueError("检索内容不能为空")
@@ -51,13 +61,17 @@ async def search_memories(
         where = scope_filter(scope)
         where["$and"].append({"record_type": {"$ne": "message"}})
         result = collection.query(
-            query_embeddings=encode([query], query=True), where=where,
-            n_results=min(top_k, count), include=["documents", "metadatas", "distances"],
+            query_embeddings=encode([query], query=True),
+            where=where,
+            n_results=min(top_k, count),
+            include=["documents", "metadatas", "distances"],
         )
         return [
             MemoryHit(memory_id=int(meta["memory_id"]), content=text, distance=distance)
             for meta, text, distance in zip(
-                result["metadatas"][0], result["documents"][0], result["distances"][0],
+                result["metadatas"][0],
+                result["documents"][0],
+                result["distances"][0],
             )
             if meta and meta.get("memory_id") and text
         ]

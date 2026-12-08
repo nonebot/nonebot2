@@ -32,7 +32,9 @@ def _lock(key: str) -> asyncio.Lock:
     return _locks.setdefault(key, asyncio.Lock())
 
 
-async def invalidate_recent_messages(self_id: str, message_type: str, target_id: str) -> None:
+async def invalidate_recent_messages(
+    self_id: str, message_type: str, target_id: str
+) -> None:
     key = cache_key(self_id, message_type, target_id)
     async with _lock(key):
         _ready_keys.discard(key)
@@ -132,7 +134,8 @@ async def get_recent_messages(
             rows, complete = snapshot["rows"], snapshot["complete"]
 
         history = [
-            row for row in rows
+            row
+            for row in rows
             if current_message_id is None or row["message_id"] != current_message_id
         ]
         if complete or len(history) >= limit:

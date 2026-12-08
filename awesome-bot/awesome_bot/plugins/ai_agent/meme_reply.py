@@ -53,7 +53,9 @@ def meme_stickers(event: MessageEvent) -> dict[str, MemeSticker]:
         isinstance(event, GroupMessageEvent) and event.anonymous is not None
     ):
         choices["meme_petpet_sender"] = MemeSticker(
-            "petpet", "摸摸眼前这位说话人的头像", event.user_id,
+            "petpet",
+            "摸摸眼前这位说话人的头像",
+            event.user_id,
         )
     try:
         manager = _manager()
@@ -61,7 +63,8 @@ def meme_stickers(event: MessageEvent) -> dict[str, MemeSticker]:
         return {}
     scene = _scene_key(event)
     return {
-        name: sticker for name, sticker in choices.items()
+        name: sticker
+        for name, sticker in choices.items()
         if manager.get_meme(sticker.key) is not None
         and manager.check(scene, sticker.key)
     }
@@ -93,7 +96,10 @@ def _render(meme: Meme, caption: str, avatar: bytes | None) -> bytes | None:
 
 
 async def render_meme_sticker(
-    sticker: MemeSticker, caption: object, *, event: MessageEvent,
+    sticker: MemeSticker,
+    caption: object,
+    *,
+    event: MessageEvent,
 ) -> MessageSegment | None:
     text = " ".join(caption.split()) if isinstance(caption, str) else ""
     if sticker.avatar_id is None and not 0 < len(text) <= MEME_CAPTION_LIMIT:
@@ -106,7 +112,8 @@ async def render_meme_sticker(
         avatar = None
         if sticker.avatar_id is not None:
             avatar = await asyncio.wait_for(
-                _avatar(sticker.avatar_id), timeout=_AVATAR_TIMEOUT_SECONDS,
+                _avatar(sticker.avatar_id),
+                timeout=_AVATAR_TIMEOUT_SECONDS,
             )
             if avatar is None:
                 return None

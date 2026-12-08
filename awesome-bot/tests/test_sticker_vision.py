@@ -44,8 +44,11 @@ class StickerVisionTests(IsolatedAsyncioTestCase):
             with self.subTest(format=fmt), BytesIO() as source:
                 animation = fmt != "PNG"
                 frames[0].save(
-                    source, fmt, save_all=animation,
-                    append_images=frames[1:] if animation else [], duration=100,
+                    source,
+                    fmt,
+                    save_all=animation,
+                    append_images=frames[1:] if animation else [],
+                    duration=100,
                 )
                 urls = vision._image_urls(source.getvalue())
             self.assertEqual(len(urls), len(frames) if animation else 1)
@@ -54,10 +57,12 @@ class StickerVisionTests(IsolatedAsyncioTestCase):
                 self.assertEqual(prefix, "data:image/jpeg;base64")
                 with Image.open(BytesIO(b64decode(encoded))) as frame:
                     pixel = frame.getpixel((32, 32))
-                    self.assertTrue(all(
-                        abs(value - target) <= jpeg_tolerance
-                        for value, target in zip(pixel, expected, strict=True)
-                    ))
+                    self.assertTrue(
+                        all(
+                            abs(value - target) <= jpeg_tolerance
+                            for value, target in zip(pixel, expected, strict=True)
+                        )
+                    )
 
     def test_small_sticker_is_enlarged_without_stretching(self) -> None:
         url = vision._jpeg_url(Image.new("RGB", (128, 64), "blue"))
@@ -77,7 +82,9 @@ class StickerVisionTests(IsolatedAsyncioTestCase):
         image = MessageSegment("mface", {"emoji_id": emoji_id, "summary": "拍手"})
         bot = Mock(get_image=AsyncMock())
         with patch.object(
-            vision, "_download", AsyncMock(return_value=b"GIF89a"),
+            vision,
+            "_download",
+            AsyncMock(return_value=b"GIF89a"),
         ) as read:
             self.assertEqual(await vision._read_qq_media(bot, image), b"GIF89a")
         self.assertTrue(read.await_args.args[0].endswith(f"/01/{emoji_id}/raw300.gif"))
@@ -99,7 +106,8 @@ class StickerVisionTests(IsolatedAsyncioTestCase):
                 Image.new("RGB", (16, 16), color).save(path)
                 with patch.object(vision.config, "qq_face_asset_dir", new=directory):
                     data = await vision._read_qq_media(
-                        Mock(), MessageSegment.face(number),
+                        Mock(),
+                        MessageSegment.face(number),
                     )
                 self.assertEqual(data, path.read_bytes())
 

@@ -1,10 +1,12 @@
-from ..config import Config
-from nonebot import get_plugin_config, get_driver, logger
-from databases import Database
-import nonebot
 from urllib.parse import quote
 
-config=get_plugin_config(Config)
+import nonebot
+from databases import Database
+from nonebot import get_driver, get_plugin_config
+
+from ..config import Config
+
+config = get_plugin_config(Config)
 driver = get_driver()
 mysql_opened = False
 
@@ -18,6 +20,7 @@ mysql_pool = Database(
     f"@{config.mysql_host}:{config.mysql_port}/{database_name}"
     "?charset=utf8mb4"
 )
+
 
 @driver.on_startup
 async def connect_to_mysql():

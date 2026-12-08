@@ -27,7 +27,7 @@ async def reply(text: str):
     if len(text) > 12000:
         text = text[:12000] + "\n（答复较长，完整内容可通过 Muse API 查询。）"
     for offset in range(0, len(text), 1500):
-        await muse.send(MessageSegment.text(text[offset:offset + 1500]))
+        await muse.send(MessageSegment.text(text[offset : offset + 1500]))
 
 
 @muse.handle()
@@ -39,7 +39,9 @@ async def handle(bot: Bot, event: MessageEvent, args: Message = CommandArg()):
         await muse.finish("尚未配置 MUSE_API_TOKEN。")
     text = args.extract_plain_text().strip()
     if not text:
-        await muse.finish("用法：/muse 你的问题；/muse new 新话题；/muse resume；/muse status 任务ID")
+        await muse.finish(
+            "用法：/muse 你的问题；/muse new 新话题；/muse resume；/muse status 任务ID"
+        )
     # 群、私聊和不同发言人分别使用 Muse 会话，任务查询也受这层范围约束。
     scope = f"onebot11:{bot.self_id}:{getattr(event, 'group_id', 'private')}:{event.user_id}"
     conversation = hashlib.sha256(scope.encode()).hexdigest()
@@ -47,13 +49,19 @@ async def handle(bot: Bot, event: MessageEvent, args: Message = CommandArg()):
     headers = {"Authorization": f"Bearer {config.muse_api_token}"}
     try:
         async with httpx.AsyncClient(
-            base_url=config.muse_api_url.rstrip("/"), headers=headers, timeout=15,
+            base_url=config.muse_api_url.rstrip("/"),
+            headers=headers,
+            timeout=15,
         ) as client:
             if text.startswith("status "):
                 job_id = text.split(maxsplit=1)[1].strip()
-                if len(job_id) != 64 or any(c not in "0123456789abcdef" for c in job_id):
+                if len(job_id) != 64 or any(
+                    c not in "0123456789abcdef" for c in job_id
+                ):
                     await muse.finish("任务 ID 格式不正确。")
-                response = await client.get(f"/v1/jobs/{job_id}", params={"conversation_id": conversation})
+                response = await client.get(
+                    f"/v1/jobs/{job_id}", params={"conversation_id": conversation}
+                )
             else:
                 payload = {"conversation_id": conversation, "request_id": request_id}
                 if text == "resume":
@@ -75,7 +83,8 @@ async def handle(bot: Bot, event: MessageEvent, args: Message = CommandArg()):
             while job["state"] in {"queued", "running"} and monotonic() < deadline:
                 await asyncio.sleep(2)
                 response = await client.get(
-                    f"/v1/jobs/{job['job_id']}", params={"conversation_id": conversation},
+                    f"/v1/jobs/{job['job_id']}",
+                    params={"conversation_id": conversation},
                 )
                 response.raise_for_status()
                 job = response.json()
@@ -95,4 +104,6 @@ async def handle(bot: Bot, event: MessageEvent, args: Message = CommandArg()):
             detail = "接口请求失败"
         await reply(f"Muse 返回 {error.response.status_code}：{detail}")
     except httpx.RequestError:
-        await reply("无法连接 Muse 服务，请检查地址和服务状态；若任务已接收，请用任务 ID 查询，避免重复提交。")
+        await reply(
+            "无法连接 Muse 服务，请检查地址和服务状态；若任务已接收，请用任务 ID 查询，避免重复提交。"
+        )

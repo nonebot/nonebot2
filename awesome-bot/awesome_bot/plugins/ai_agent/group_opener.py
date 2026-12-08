@@ -85,7 +85,8 @@ class GroupOpener:
                 if group_message_audience(event) != "open":
                     return
                 if persona_config.muse_auto_life_enabled and busy_focus_end(
-                    key[0], datetime.now(BEIJING_TIME),
+                    key[0],
+                    datetime.now(BEIJING_TIME),
                 ):
                     return
                 try:

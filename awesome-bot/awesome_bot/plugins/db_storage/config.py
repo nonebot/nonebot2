@@ -1,5 +1,7 @@
-from pydantic import BaseModel, Field
 from pathlib import Path
+
+from pydantic import BaseModel, Field
+
 
 class Config(BaseModel):
     mysql_host: str

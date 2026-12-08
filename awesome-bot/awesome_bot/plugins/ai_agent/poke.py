@@ -83,7 +83,8 @@ class PokeChat:
             return _FALLBACK_REPLY
 
         history = format_history(
-            rows[-self.settings.chat_history_limit:], self_id=self_id,
+            rows[-self.settings.chat_history_limit :],
+            self_id=self_id,
             max_chars=min(self.settings.chat_history_max_chars, 3500),
         )
         personality = await load_personality(event.self_id)
@@ -110,7 +111,9 @@ class PokeChat:
         return (text or "").strip() or _FALLBACK_REPLY
 
     async def respond(
-        self, bot: Bot, event: PokeNotifyEvent | PrivateMessageEvent,
+        self,
+        bot: Bot,
+        event: PokeNotifyEvent | PrivateMessageEvent,
     ) -> None:
         if event.user_id <= 0 or event.user_id == event.self_id:
             return
@@ -154,7 +157,8 @@ async def _poke_sender(
 
 
 async def handle_poke_command(
-    bot: Bot, event: GroupMessageEvent | PrivateMessageEvent,
+    bot: Bot,
+    event: GroupMessageEvent | PrivateMessageEvent,
 ) -> None:
     if isinstance(event, GroupMessageEvent) and event.anonymous is not None:
         return
@@ -172,9 +176,15 @@ def install_poke_handlers(
     # 状态插件在优先级 10 接收这两种事件，命中后即使沉默也拦截该插件。
     on_notice(rule=_poke_notice_to_me, priority=6, block=True, handlers=[chat.respond])
     on_message(
-        rule=_private_poke_message, priority=6, block=True, handlers=[chat.respond],
+        rule=_private_poke_message,
+        priority=6,
+        block=True,
+        handlers=[chat.respond],
     )
     on_command(
-        "戳我", aliases={"戳一戳"}, priority=8,
-        block=True, handlers=[handle_poke_command],
+        "戳我",
+        aliases={"戳一戳"},
+        priority=8,
+        block=True,
+        handlers=[handle_poke_command],
     )

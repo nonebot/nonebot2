@@ -230,7 +230,10 @@ def _time_label(when: datetime, now: datetime) -> str:
 
 
 async def appointment_reply(
-    bot: int, person: int, text: str, now: datetime,
+    bot: int,
+    person: int,
+    text: str,
+    now: datetime,
 ) -> str | None:
     now_stamp = int(now.timestamp())
     text = text.strip().rstrip("。！!，,？?")
@@ -248,7 +251,9 @@ async def appointment_reply(
         return "可以发 /约聊 18:30，或者 /约聊 明天晚上八点"
     if when is None and text in _CONFIRM:
         offered_at, offered_for, due = await asyncio.to_thread(
-            _get_appointment, bot, person,
+            _get_appointment,
+            bot,
+            person,
         )
         if (
             offered_at is not None

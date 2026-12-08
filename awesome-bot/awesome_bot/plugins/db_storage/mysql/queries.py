@@ -15,7 +15,11 @@ class GroupReplyTarget:
 
 
 async def find_recent_group_messages_by_sender(
-    self_id: int, user_id: int, *, since: int, group_id: int | None = None,
+    self_id: int,
+    user_id: int,
+    *,
+    since: int,
+    group_id: int | None = None,
 ) -> list[GroupReplyTarget]:
     """At most one recent, visible text message per group for this sender."""
     rows = await mysql_pool.fetch_all(
@@ -53,8 +57,9 @@ async def find_recent_group_messages_by_sender(
 
 async def can_reply_to_group_message(self_id: int, target: GroupReplyTarget) -> bool:
     """桥接回复发送前确认原消息仍可见，且小黎尚未发出有效引用回复。"""
-    return bool(await mysql_pool.fetch_val(
-        query="""
+    return bool(
+        await mysql_pool.fetch_val(
+            query="""
             SELECT 1 FROM group_messages AS original
             WHERE original.self_id = :self_id AND original.group_id = :group_id
               AND original.message_id = :message_id AND original.recalled_at IS NULL
@@ -67,16 +72,20 @@ async def can_reply_to_group_message(self_id: int, target: GroupReplyTarget) -> 
               )
             LIMIT 1
         """,
-        values={
-            "self_id": str(self_id),
-            "group_id": str(target.group_id),
-            "message_id": target.message_id,
-        },
-    ))
+            values={
+                "self_id": str(self_id),
+                "group_id": str(target.group_id),
+                "message_id": target.message_id,
+            },
+        )
+    )
 
 
 async def get_recent_message_ids(
-    scope: ConversationScope, limit: int, *, exclude_message_id: int | None = None,
+    scope: ConversationScope,
+    limit: int,
+    *,
+    exclude_message_id: int | None = None,
 ) -> list[int]:
     """最近的可见历史消息，只读取 Chroma 需要的 MySQL 内部 ID。"""
     table = "private_messages" if scope.message_type == "private" else "group_messages"
@@ -90,7 +99,9 @@ async def get_recent_message_ids(
             ORDER BY `time` DESC, id DESC LIMIT :limit
         """,
         values={
-            **scope.model_dump(), "exclude_message_id": exclude_message_id, "limit": limit,
+            **scope.model_dump(),
+            "exclude_message_id": exclude_message_id,
+            "limit": limit,
         },
     )
     return [row["id"] for row in rows]
@@ -113,14 +124,21 @@ async def get_message_by_id(scope: ConversationScope, message_record_id: int):
 
 
 async def get_recent_messages(
-    self_id: str, message_type: Literal["private", "group"], target_id: str,
-    current_message_id: int | None, limit: int = 30,
+    self_id: str,
+    message_type: Literal["private", "group"],
+    target_id: str,
+    current_message_id: int | None,
+    limit: int = 30,
 ) -> list[dict]:
     """私聊按对方、群聊按群读取双方消息，排除当前提问与已标记撤回的消息。"""
     if not 1 <= limit <= 100:
         raise ValueError("历史消息数量必须在 1～100 之间")
     if message_type == "private":
-        table, target_column, anonymous = "private_messages", "peer_id", "NULL AS anonymous"
+        table, target_column, anonymous = (
+            "private_messages",
+            "peer_id",
+            "NULL AS anonymous",
+        )
     elif message_type == "group":
         table, target_column, anonymous = "group_messages", "group_id", "anonymous"
     else:
@@ -137,8 +155,10 @@ async def get_recent_messages(
             ORDER BY `time` DESC, id DESC LIMIT :limit
         """,
         values={
-            "self_id": str(self_id), "target_id": str(target_id),
-            "current_message_id": current_message_id, "limit": limit,
+            "self_id": str(self_id),
+            "target_id": str(target_id),
+            "current_message_id": current_message_id,
+            "limit": limit,
         },
     )
     # SQL 先取最新窗口，调用方按正序读取来恢复对话顺序。
