@@ -1,6 +1,10 @@
-"""OneBot group reply addressing and explicit group mentions."""
+"""OneBot group reply addressing and short batches for optional replies."""
 
-from dataclasses import dataclass
+import asyncio
+import re
+from collections import deque
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from weakref import WeakValueDictionary
 
 from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent, Message, MessageSegment
@@ -10,12 +14,77 @@ from nonebot.typing import T_State
 from openai.types.chat import ChatCompletionToolUnionParam
 
 _GROUP_ACTIVITY_STATE_KEY = "ai_agent.group_activity"
+_TOPIC_QUIET_SECONDS = 0.8
+_TOPIC_MAX_WAIT_SECONDS = 2.0
+_TOPIC_MAX_MESSAGES = 8
+_TOPIC_REPLY = re.compile(r"<JOIN:([1-9][0-9]?)>[ \t]+([^\r\n]+)")
+
+GROUP_TOPIC_PROMPT = """\
+你在看一段正在进行的群聊。优先判断最新一组消息在聊什么，再决定是否以小黎的身份接话。
+默认旁听。只有当前话题直接涉及你、你的经历和朋友，或者明确碰到你自己的兴趣且你确实有一句具体的话想说，才接话。
+从你的经历、偏好和正在参与的话题判断相关性。
+舞蹈、书法、画画和常见后端技术可以是公开聊的兴趣。
+聊这些话题时可以讲自己的感受或做法。群里追问个人资料时保持安静。
+泛泛能回答、单纯附和、只有关键词重合，或成员明显只在和别人说话时，保持安静。
+话题已经转走，或你刚说过类似内容时，也保持安静。
+只用眼前的资料判断。要查资料、无法确认相关、或拿不准是否适合插话时，只输出 <NO_REPLY>。
+决定回复时，从这组消息里选一条最适合接的，输出一行 <JOIN:编号> 简短回复。
+例如 <JOIN:2> 我以前也跳过这个，转身那拍最难卡。
+"""
+
+
+@dataclass
+class GroupTopic:
+    events: deque[GroupMessageEvent] = field(
+        default_factory=lambda: deque(maxlen=_TOPIC_MAX_MESSAGES)
+    )
+    opened_at: float = field(default_factory=lambda: asyncio.get_running_loop().time())
+    last_arrival: float = 0.0
+    task: asyncio.Task[None] | None = None
+    collecting: bool = True
+    sending: bool = False
+    interrupted: bool = False
+
+    def add(self, event: GroupMessageEvent) -> None:
+        if self.collecting:
+            self.events.append(event)
+            self.last_arrival = asyncio.get_running_loop().time()
+
+    async def collect(self) -> list[GroupMessageEvent]:
+        loop = asyncio.get_running_loop()
+        cutoff = self.opened_at + _TOPIC_MAX_WAIT_SECONDS
+        while True:
+            delay = min(cutoff, self.last_arrival + _TOPIC_QUIET_SECONDS) - loop.time()
+            if delay <= 0:
+                self.collecting = False
+                return sorted(self.events, key=lambda event: event.time)
+            await asyncio.sleep(delay)
+
+    def interrupt(self) -> None:
+        if self.task is not None and not self.task.done() and not self.sending:
+            self.interrupted = True
+            self.task.cancel()
+
+
+def parse_topic_reply(
+    text: str | None,
+    candidates: Sequence[GroupMessageEvent],
+) -> tuple[GroupMessageEvent, str] | None:
+    match = _TOPIC_REPLY.fullmatch((text or "").strip())
+    if match is None:
+        return None
+    index = int(match[1]) - 1
+    reply = match[2].strip()
+    if index < len(candidates) and reply and reply != "<NO_REPLY>":
+        return candidates[index], reply
+    return None
 
 
 @dataclass
 class _GroupActivity:
     time: int
     message_id: int
+    revision: int = 0
 
 
 # 事件状态持有引用，回复等待期间，同群的新事件仍更新这份记录。
@@ -32,6 +101,8 @@ async def track_group_activity(event: GroupMessageEvent, state: T_State) -> None
         _GroupActivity(event.time, event.message_id),
     )
     if event.time >= activity.time:
+        if event.message_id != activity.message_id:
+            activity.revision += 1
         activity.time = event.time
         activity.message_id = event.message_id
     state[_GROUP_ACTIVITY_STATE_KEY] = activity
@@ -40,6 +111,11 @@ async def track_group_activity(event: GroupMessageEvent, state: T_State) -> None
 def should_quote_group_reply(event: GroupMessageEvent, state: T_State) -> bool:
     activity = state.get(_GROUP_ACTIVITY_STATE_KEY)
     return activity is not None and activity.message_id != event.message_id
+
+
+def group_activity_revision(state: T_State) -> int:
+    activity = state.get(_GROUP_ACTIVITY_STATE_KEY)
+    return activity.revision if activity is not None else 0
 
 
 MENTION_TOOL_NAME = "mention_group_member"
