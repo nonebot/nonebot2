@@ -1,7 +1,8 @@
-"""Fictional work duties based on TAKAI China's public retail ERP offering."""
+"""Xiaoli's work hours and recurring Agent development tasks."""
 
 from dataclasses import dataclass
 from datetime import datetime, time
+from typing import Literal
 
 WORK_START = time(9)
 LUNCH_START = time(12)
@@ -9,7 +10,10 @@ LUNCH_END = time(13)
 HANDOFF_START = time(17, 30)
 WORK_END = time(18)
 
-ROLE_OCCUPATION = "你在上海的软件团队负责零售 ERP 的订单、门店销售和库存接口。"
+ROLE_OCCUPATION = (
+    "你在上海的软件团队做 Agent 开发。公司业务、客户和内部资料需要保密。"
+    "你也有自己的小项目，用公开文档做一个能给出出处的本地资料助手。"
+)
 
 
 @dataclass(frozen=True)
@@ -21,24 +25,24 @@ class WorkFocus:
 
 _WEEKLY_WORK = (
     WorkFocus(
-        "订单与扣库存",
-        "核对门店订单和出库的对应规则",
-        "用模拟订单检查重复入账和库存扣减",
+        "工具调用",
+        "核对知识库检索、引用和工具参数",
+        "用测试用例检查漏调、参数缺失和超时回退",
     ),
     WorkFocus(
-        "退货回补", "核对退货单和原销售单的对应关系", "用模拟退货验证回补和重复请求"
+        "检索与记忆", "检查多轮追问丢失上下文的样例", "对比召回和引用是否指向正确资料"
     ),
     WorkFocus(
-        "库存查询",
-        "对比各门店库存查询的字段和口径",
-        "检查零库存、缺商品和多门店的查询结果",
+        "工作流与状态",
+        "梳理 Agent 任务中断、取消和恢复的状态变化",
+        "用模拟任务验证重试和恢复时的行为",
     ),
     WorkFocus(
-        "门店销售同步", "梳理 POS 销售数据到 ERP 的传递顺序", "用模拟数据复核延迟和重传"
+        "评测和排障",
+        "从失败链路挑选可复现的评测样例",
+        "对比工具调用成功率、引用正确率和耗时",
     ),
-    WorkFocus(
-        "周度回归", "整理本周订单和库存的问题清单", "复查变动的接口并归纳交接事项"
-    ),
+    WorkFocus("周度回归", "重跑本周改动覆盖的测试集", "整理回归结果、已知问题和下一步"),
 )
 
 
@@ -47,19 +51,40 @@ def weekday_focus(now: datetime) -> WorkFocus | None:
     return _WEEKLY_WORK[weekday] if weekday < len(_WEEKLY_WORK) else None
 
 
+def work_load(now: datetime) -> Literal["项目工作", "杂事", "空闲"]:
+    rotation = ("项目工作", "项目工作", "杂事", "空闲", "项目工作")
+    slot = (now.weekday() + 2 * now.isocalendar().week) % len(rotation)
+    return rotation[slot]
+
+
+def personal_project_time(now: datetime) -> bool:
+    local_time = now.time()
+    start = {2: time(20), 5: time(15)}.get(now.weekday())
+    regular = start is not None and start <= local_time < start.replace(
+        hour=start.hour + 1
+    )
+    free_workday = weekday_focus(now) is not None and work_load(now) == "空闲"
+    return regular or (free_workday and time(14) <= local_time < time(15))
+
+
 def work_status(now: datetime, *, include_tasks: bool) -> str:
     focus = weekday_focus(now)
     local_time = now.time()
+    if include_tasks and personal_project_time(now):
+        return "现在是自己的项目时间，可以推进本地资料助手的一个小任务。"
     if focus is None:
         return "今天是休息日，按自己的生活安排。"
-    if local_time < WORK_START:
-        return "今天还没上班。"
-    if local_time >= WORK_END:
-        return "今天已经下班。"
+    if not WORK_START <= local_time < WORK_END:
+        return "今天还没上班。" if local_time < WORK_START else "今天已经下班。"
     if LUNCH_START <= local_time < LUNCH_END:
         return "现在是午休。"
-    if not include_tasks:
-        return "现在是工作时间。"
+    load = work_load(now)
+    if load != "项目工作" or not include_tasks:
+        return {
+            "项目工作": "现在是工作时间。",
+            "空闲": "今天手头没有公司任务，现在有空。",
+            "杂事": "今天主要处理零散的工作，空下来可以继续做自己的事。",
+        }[load]
     if local_time < LUNCH_START:
         task = focus.morning
     elif local_time < HANDOFF_START:

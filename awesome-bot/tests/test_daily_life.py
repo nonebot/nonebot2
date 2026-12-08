@@ -3,12 +3,12 @@
 import importlib
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import ModuleType, SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 PACKAGE = "_xiaoli_daily_life_test"
 modules = ModuleType(PACKAGE)
@@ -18,17 +18,25 @@ modules.__path__ = [
 sys.modules[PACKAGE] = modules
 with patch("nonebot.get_plugin_config", side_effect=lambda model: model()):
     daily_life = importlib.import_module(f"{PACKAGE}.daily_life")
+    routine = importlib.import_module(f"{PACKAGE}.life_routine")
+    appointments = importlib.import_module(f"{PACKAGE}.life_appointments")
+    reading = importlib.import_module(f"{PACKAGE}.life_reading")
+    project = importlib.import_module(f"{PACKAGE}.life_project")
 
 
 class DailyLifeTests(IsolatedAsyncioTestCase):
     def setUp(self) -> None:
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        database = patch.object(
-            daily_life, "_STAGE_DATABASE", Path(directory.name) / "checks.sqlite3"
-        )
-        database.start()
-        self.addCleanup(database.stop)
+        for module, name, filename in (
+            (daily_life, "_STAGE_DATABASE", "checks.sqlite3"),
+            (routine, "_PLANS", "plans.sqlite3"),
+            (appointments, "_DATABASE", "appointments.sqlite3"),
+            (project, "_PROJECT_DATA", "project"),
+        ):
+            database = patch.object(module, name, Path(directory.name) / filename)
+            database.start()
+            self.addCleanup(database.stop)
 
     async def test_records_a_plan_without_chat_and_does_not_repeat(self) -> None:
         plan = {
@@ -81,10 +89,10 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
     async def test_daytime_stages_use_earlier_records_and_keep_one_entry_each(
         self,
     ) -> None:
-        morning_plan = {"title": "复核订单扣库存", "state": "planned"}
+        morning_plan = {"title": "复核工具调用", "state": "planned"}
         progress = {
-            "title": "记下重复入账的问题",
-            "content": "核对模拟订单时发现同一订单需要加重复校验。",
+            "title": "记下工具参数问题",
+            "content": "模拟请求里少了一个检索参数，需要补上校验。",
             "topics": ["工作"],
             "state": "done",
         }
@@ -157,7 +165,11 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
         request = AsyncMock(return_value={"memories": []})
         now = datetime(2026, 12, 8, 17, 30, tzinfo=daily_life.BEIJING_TIME)
 
-        with patch.object(daily_life, "request_life", request):
+        work_check = AsyncMock(return_value="本地回归通过 4 项")
+        with (
+            patch.object(daily_life, "request_life", request),
+            patch.object(daily_life, "run_work_check", work_check),
+        ):
             await daily_life.advance_life("1001", now, client, "test-model")
             await daily_life.advance_life("1001", now, client, "test-model")
 
@@ -169,16 +181,17 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
             request.await_args_list[0].args[2]["request_id"],
             "daily-life-2026-12-08-work-review",
         )
-        self.assertIn("退货回补", create.await_args.kwargs["messages"][0]["content"])
+        self.assertIn("检索与记忆", create.await_args.kwargs["messages"][0]["content"])
+        work_check.assert_awaited_once_with(1)
 
     def test_weekday_task_lunch_handoff_and_weekend_are_fixed(self) -> None:
         tuesday = datetime(2026, 12, 8, 9, tzinfo=daily_life.BEIJING_TIME)
-        self.assertIn("退货单", daily_life.work_status(tuesday, include_tasks=True))
+        self.assertIn("多轮追问", daily_life.work_status(tuesday, include_tasks=True))
         self.assertIn(
             "午休", daily_life.work_status(tuesday.replace(hour=12), include_tasks=True)
         )
         self.assertIn(
-            "整理退货回补",
+            "整理检索与记忆",
             daily_life.work_status(
                 tuesday.replace(hour=17, minute=30), include_tasks=True
             ),
@@ -189,3 +202,112 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
         saturday = tuesday.replace(day=12)
         self.assertIsNone(daily_life.weekday_focus(saturday))
         self.assertIn("休息日", daily_life.work_status(saturday, include_tasks=True))
+
+    def test_meal_reaches_waiting_eating_and_finished_in_order(self) -> None:
+        today = datetime(2026, 12, 8, tzinfo=daily_life.BEIJING_TIME)
+        lunches = (routine.meals_for(str(bot), today)[0] for bot in range(50))
+        lunch = next(
+            meal for meal in lunches if meal.dish and meal.arrived > meal.expected
+        )
+        self.assertIn("外卖还在路上", lunch.status(lunch.expected))
+        self.assertIn("正在吃", lunch.status(lunch.arrived))
+        self.assertIn("吃完", lunch.status(lunch.finished))
+
+    async def test_appointment_requires_a_confirmation_and_can_only_be_claimed_once(
+        self,
+    ) -> None:
+        now = datetime(2026, 12, 8, 10, tzinfo=daily_life.BEIJING_TIME)
+        first = await appointments.appointment_reply(1001, 551, "在干嘛", now)
+        self.assertIn("11:30", first)
+        due = int(now.replace(hour=11, minute=30).timestamp())
+        self.assertEqual(appointments._due_appointments(1001, due), [])
+        accepted = await appointments.appointment_reply(
+            1001, 551, "好", now + timedelta(minutes=1)
+        )
+        self.assertIn("我来找你", accepted)
+        self.assertEqual(appointments._due_appointments(1001, due), [(551, due)])
+        self.assertEqual(appointments._due_appointments(1002, due), [])
+        self.assertTrue(appointments._claim_appointment(1001, 551, due, due))
+        self.assertFalse(appointments._claim_appointment(1001, 551, due, due))
+        self.assertEqual(appointments._due_appointments(1001, due), [])
+
+    async def test_due_appointment_sends_one_private_message_to_the_agreed_friend(
+        self,
+    ) -> None:
+        now = datetime(2026, 12, 8, 12, tzinfo=daily_life.BEIJING_TIME)
+        confirmation = await appointments.appointment_reply(
+            1001, 551, "晚上八点来找我", now
+        )
+        self.assertIn("20:00", confirmation)
+        bot = Mock(spec=appointments.Bot, self_id="1001", send_private_msg=AsyncMock())
+        with (
+            patch.object(appointments, "get_bots", return_value={"1001": bot}),
+            patch.object(appointments, "datetime") as clock,
+        ):
+            clock.now.return_value = now.replace(hour=19, minute=59)
+            await appointments._contact_due()
+            bot.send_private_msg.assert_not_awaited()
+            clock.now.return_value = now.replace(hour=20)
+            await appointments._contact_due()
+            await appointments._contact_due()
+        bot.send_private_msg.assert_awaited_once()
+        self.assertEqual(bot.send_private_msg.await_args.kwargs["user_id"], 551)
+
+    def test_personal_plan_reserves_time_but_can_not_replace_an_agreement(self) -> None:
+        now = datetime(2026, 12, 12, 17, tzinfo=daily_life.BEIJING_TIME)
+        start = now.replace(hour=20)
+        plan = routine.PersonalPlan(
+            activity="整理笔记", starts_at=start, duration_minutes=45
+        )
+        occupied = start + timedelta(minutes=20)
+        self.assertIsNone(
+            routine.reserve_personal_plan("1001", now, plan, "plan", (occupied,))
+        )
+        reserved = routine.reserve_personal_plan("1001", now, plan, "plan", ())
+        self.assertIsNotNone(reserved)
+        plans = routine.personal_plans("1001", now)
+        self.assertEqual(routine.busy_reason("1001", occupied, plans), "在整理笔记")
+        self.assertEqual(
+            routine.next_free_time("1001", occupied, plans),
+            start + timedelta(minutes=45),
+        )
+
+    def test_personal_project_report_has_real_citations_and_abstention(self) -> None:
+        report = project.run_personal_project("1001", date(2026, 12, 8))
+        content = report.read_text(encoding="utf-8")
+        self.assertIn("4/4", content)
+        self.assertIn("/langgraph/persistence", content)
+        self.assertIn("现有资料不足", content)
+        self.assertEqual(project.latest_project_report("1001"), report)
+
+    async def test_reading_retains_reflection_and_a_link_without_copying_the_source(
+        self,
+    ) -> None:
+        source = reading.BookSource(
+            "https://openlibrary.org/works/OL1W", "不会原样入库的资料正文"
+        )
+        reflection = {
+            "takeaway": "熟悉一个人需要时间。",
+            "reaction": "我总想马上理解别人，倒是可以慢一点。",
+        }
+        create = AsyncMock(
+            return_value=SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(content=json.dumps(reflection))
+                    )
+                ],
+            )
+        )
+        client = SimpleNamespace(
+            chat=SimpleNamespace(completions=SimpleNamespace(create=create))
+        )
+        client.with_options = lambda **_options: client
+        book = reading.ReadingPlan(book_title="小王子")
+        with patch.object(
+            reading, "find_book_sources", AsyncMock(return_value=[source])
+        ):
+            result = await reading.reflect_on_book(book, "小黎", client, "test-model")
+        self.assertIn(reflection["reaction"], result)
+        self.assertIn(source.url, result)
+        self.assertNotIn(source.text, result)

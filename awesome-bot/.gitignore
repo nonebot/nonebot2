@@ -149,3 +149,7 @@ dmypy.json
 /data/db_storage/chroma/
 /data/stickers/
 /data/ai_agent/
+/data/xiaoli-life-checks.sqlite3*
+/data/xiaoli-life-plans.sqlite3*
+/data/xiaoli-chat-appointments.sqlite3*
+/data/xiaoli-personal-project/

@@ -1,6 +1,7 @@
 import asyncio
 import json
 import re
+import sqlite3
 from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
@@ -40,6 +41,7 @@ from .group_reply import (
     should_quote_group_reply,
 )
 from .image_ocr import attached_images, collect_image_text
+from .life_routine import busy_reason, meal_context, personal_plans
 from .long_term import queue_private_messages
 from .memory import format_user_message, load_history
 from .minimax import reasoning_options
@@ -53,7 +55,7 @@ from .persona_memory import (
 from .persona_memory import config as persona_config
 from .personality import learn_from_admin, load_personality
 from .poke import install_poke_handlers
-from .prompts import build_system_prompt
+from .prompts import beijing_datetime, build_system_prompt
 from .sticker_vision import describe_sticker
 from .stickers import (
     STICKER_TOOL_NAME,
@@ -68,7 +70,9 @@ from .stickers import (
 from .tools import TOOLS, search_memory
 from .voice import (
     VOICE_COMMAND,
+    VOICE_TEXT_FALLBACK,
     VoiceNotUnderstoodError,
+    is_voice_capability_denial,
     is_voice_command,
     is_voice_invitation,
     synthesize_voice,
@@ -422,10 +426,25 @@ async def _reply_to_messages(
         raise VoiceNotUnderstoodError
 
     personality = await load_personality(event.self_id)
+    now = time()
+    trusted = can_share_personal_details(event)
+    routine = ""
+    if persona_config.muse_auto_life_enabled:
+        local = beijing_datetime(now)
+        persona_id = str(event.self_id)
+        try:
+            plans = await asyncio.to_thread(personal_plans, persona_id, local)
+        except sqlite3.Error:
+            plans = ()
+        reason = busy_reason(persona_id, local, plans)
+        routine = f"我现在{reason if trusted else '手头有事'}。" if reason else "我现在有空聊天。"
+        if isinstance(event, PrivateMessageEvent) and event.sub_type == "friend":
+            routine += meal_context(persona_id, local)
     prompt = build_system_prompt(
-        time(), trusted_private=can_share_personal_details(event),
+        now, trusted_private=trusted,
         life_memory=bool(persona_config.muse_api_token),
         life_writes=is_admin_private(event), style_hints=personality.hints(),
+        routine_context=routine,
     )
     if any(attached_images(item) for item in batch):
         prompt += (
@@ -516,9 +535,10 @@ async def _generate_reply(
         logger.exception("聊天或记忆检索失败")
     else:
         text = (text or "").strip()
-        if text.startswith(_VOICE_REPLY_PREFIX):
-            text = text.removeprefix(_VOICE_REPLY_PREFIX).strip()
-            speak = speak or auto_voice
+        speak = speak or (auto_voice and text.startswith(_VOICE_REPLY_PREFIX))
+        text = text.removeprefix(_VOICE_REPLY_PREFIX).strip()
+        if is_voice_capability_denial(text) and is_voice_invitation(event.get_plaintext()):
+            return VOICE_TEXT_FALLBACK, mentions, False, None
         if text != _NO_REPLY and (
             sticker is not None or text not in {"", _TEXT_BURST_PREFIX}
         ):
@@ -577,7 +597,7 @@ async def _reply_messages(
         if speech := await synthesize_voice(text, timeout=timeout):
             messages.append(reply_segments(speech, mentions))
         elif voice_requested:
-            fallback = "我这会儿先打字哈\n"
+            fallback = VOICE_TEXT_FALLBACK + "\n"
             text = fallback + text
             parts[0] = fallback + parts[0]
     if may_merge and random() < _SINGLE_MESSAGE_CHANCE:

@@ -146,6 +146,7 @@ def build_system_prompt(
     life_memory: bool = False,
     life_writes: bool = False,
     style_hints: tuple[str, ...] = (),
+    routine_context: str = "",
 ) -> str:
     local = beijing_datetime(timestamp)
     today = local.date()
@@ -160,12 +161,20 @@ def build_system_prompt(
         "谈现在的日期、星期或时段，以程序给出的当前北京时间为准。"
         "历史消息上的时间是当时的发送时间。回忆过去或读引用时，按对应日期理解。"
         "生活记录按实际日期排序，区分已经发生的事和未来的计划。"
+        "公司业务、客户、内部代码和资料不对外分享。个人项目可以介绍已经跑出的公开演示。"
         "平时接话不用特意报时。\n\n"
         f"{audience}\n\n{_PRIVACY_AND_TRUST}\n\n{_CHAT_PROMPT}"
     )
     if style_hints:
         prompt += "\n最近说话时的轻微习惯变化\n" + "\n".join(style_hints)
         prompt += "\n根据当前场景使用这些习惯。对方请你详细讲时，把内容讲完整。"
+    if routine_context:
+        prompt += (
+            f"\n此刻的生活状态\n{routine_context}\n"
+            "有在忙的事时简短回应，空闲时正常聊。只在谈到日程或吃饭时主动用对应细节。"
+            "聊到约时间时请对方给出明确时点，只有程序确认了约聊才承诺到点发消息。"
+            "查过书的公开资料就说查过，只有有据可查的经历才说已经做完。"
+        )
     if trusted_private and life_memory:
         prompt += _LIFE_MEMORY_PROMPT
         if life_writes:
