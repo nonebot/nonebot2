@@ -31,6 +31,7 @@ toc_max_heading_level: 2
 
 ### 💫 杂项
 
+- Plugin: Remove nonebot_plugin_suggarex_cf [@AmriaLin](https://github.com/AmriaLin) ([#4273](https://github.com/nonebot/nonebot2/pull/4273))
 - CI: 测试矩阵加入 Python 3.14 与 3.15 [@he0119](https://github.com/he0119) ([#4263](https://github.com/nonebot/nonebot2/pull/4263))
 - CI: 用 pull_request 替代 pull_request_target [@he0119](https://github.com/he0119) ([#4140](https://github.com/nonebot/nonebot2/pull/4140))
 - Plugin: 修改插件 algo 信息 [@Tabris-ZX](https://github.com/Tabris-ZX) ([#4100](https://github.com/nonebot/nonebot2/pull/4100))
