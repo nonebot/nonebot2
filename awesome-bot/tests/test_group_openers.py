@@ -81,6 +81,17 @@ class GroupOpenerTests(IsolatedAsyncioTestCase):
         draft.assert_not_awaited()
         self.bot.send_group_msg.assert_not_awaited()
 
+    async def test_message_for_another_member_does_not_open_a_topic(self) -> None:
+        event = group_event(1)
+        event.original_message = MessageSegment.at(888) + event.message
+        with patch.object(self.opener, "_draft", new_callable=AsyncMock) as draft:
+            await self.opener.observe(event)
+            window = self.opener._windows[self.key]
+            window.last_heard -= 31
+            await asyncio.wait_for(window.task, timeout=1)
+        draft.assert_not_awaited()
+        self.bot.send_group_msg.assert_not_awaited()
+
     async def test_new_group_activity_discards_the_old_draft_and_starts_a_new_wait(
         self,
     ) -> None:

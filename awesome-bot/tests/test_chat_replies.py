@@ -4,7 +4,7 @@ import importlib
 import json
 import sys
 from pathlib import Path
-from time import time
+from time import monotonic, time
 from types import ModuleType, SimpleNamespace
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import AsyncMock, Mock, patch
@@ -110,7 +110,8 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
 
     async def test_group_reply_sends_each_short_message_and_quotes_once(self) -> None:
         event = GroupMessageEvent.model_construct(
-            group_id=20, message_id=10, message=Message(), original_message=Message(),
+            self_id=123, user_id=555, group_id=20, message_id=10,
+            message=Message(), original_message=Message(),
         )
         bot = Mock(send=AsyncMock())
         text = "你这也太拼了\n先吃点东西吧"
@@ -245,6 +246,90 @@ class ChatReplyTests(IsolatedAsyncioTestCase):
         message = send.await_args.kwargs["message"]
         self.assertEqual(message[0], MessageSegment.reply(question.message_id))
         self.assertEqual(message.extract_plain_text(), "用文本编辑器就能看")
+
+    async def test_group_intent_uses_recent_context_and_only_answers_a_valid_target(self) -> None:
+        def event(sender: int, number: int, text: str, at: int | None = None) -> GroupMessageEvent:
+            message = Message(text)
+            original = MessageSegment.at(at) + message if at else message
+            return GroupMessageEvent.model_construct(
+                self_id=123, user_id=sender, group_id=20, message_id=number,
+                message=message, original_message=original, time=int(time()),
+            )
+
+        elsewhere = event(777, 10, "你把日志发我看看", at=999)
+        follow_up = event(555, 11, "那第二种呢")
+        reply = "<JOIN:FOLLOW_UP:2> 第二种先查引用。"
+        complete = AsyncMock(return_value=SimpleNamespace(
+            choices=[SimpleNamespace(message=SimpleNamespace(content=reply))],
+        ))
+        model = Mock()
+        model.with_options.return_value.chat.completions.create = complete
+        history = AsyncMock(return_value=[{"role": "assistant", "content": "我会试两种办法。"}])
+        personality = AsyncMock(return_value=Mock(hints=tuple))
+        with (
+            patch.object(agent, "client", model),
+            patch.object(agent, "load_history", history),
+            patch.object(agent, "load_personality", personality),
+            patch.object(agent, "_format_context_message", side_effect=lambda _, text: text),
+            patch.object(agent, "_recent_group_replies", {(123, 20, 555): monotonic() + 10}),
+        ):
+            self.assertIsNone(await agent._choose_group_topic_reply([elsewhere]))
+            history.assert_not_awaited()
+            complete.assert_not_awaited()
+            result = await agent._choose_group_topic_reply([elsewhere, follow_up], followups_only=True)
+        self.assertEqual(result, (follow_up, "第二种先查引用。"))
+        complete.assert_awaited_once()
+        messages = complete.await_args.kwargs["messages"]
+        self.assertEqual(messages[1]["role"], "assistant")
+        first, second = json.loads(messages[-1]["content"])
+        self.assertFalse(first["可选目标"])
+        self.assertTrue(second["可选目标"])
+        self.assertTrue(second["小黎刚回复过此人"])
+
+    async def test_a_group_cooldown_still_allows_the_same_person_to_follow_up(self) -> None:
+        message = Message("那第二种呢")
+        event = GroupMessageEvent.model_construct(
+            self_id=123, user_id=555, group_id=20, message_id=10, time=int(time()),
+            message=message, original_message=message,
+        )
+        key = "123:group:20"
+        bot = Mock()
+        run = AsyncMock()
+        with (
+            patch.object(agent, "client", Mock()),
+            patch.object(agent, "_group_topics", {}),
+            patch.object(agent, "_group_topic_cooldowns", {key}),
+            patch.object(agent, "_group_intent_cooldowns", set()),
+            patch.object(agent, "_recent_group_replies", {(123, 20, 555): monotonic() + 10}),
+            patch.object(agent, "_run_group_topic", run),
+        ):
+            await agent._handle_group_topic(bot, event.model_copy(update={"user_id": 777}), {}, key)
+            run.assert_not_awaited()
+            await agent._handle_group_topic(bot, event, {}, key)
+        run.assert_awaited_once()
+        self.assertTrue(run.await_args.args[3].followups_only)
+
+    async def test_large_group_traffic_directed_at_other_people_skips_model_work(self) -> None:
+        event = GroupMessageEvent.model_construct(
+            self_id=123, group_id=20, time=int(time()),
+            message=Message("给我发个链接"),
+            original_message=MessageSegment.at(888) + Message("给我发个链接"),
+        )
+        key = "123:group:20"
+        run = AsyncMock()
+        topics = {}
+        with (
+            patch.object(agent, "client", Mock()),
+            patch.object(agent, "_group_topics", topics),
+            patch.object(agent, "_run_group_topic", run),
+        ):
+            for i in range(300):
+                await agent._handle_group_topic(
+                    Mock(), event.model_copy(update={"user_id": 1000 + i, "message_id": i}),
+                    {}, key,
+                )
+        run.assert_not_awaited()
+        self.assertEqual(topics, {})
 
     def test_short_reply_parts_respect_one_line_and_numbered_steps(self) -> None:
         for text in (

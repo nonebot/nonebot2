@@ -5,6 +5,7 @@ import re
 from collections import deque
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Literal
 from weakref import WeakValueDictionary
 
 from nonebot.adapters.onebot.v11 import Bot, GroupMessageEvent, Message, MessageSegment
@@ -17,8 +18,16 @@ _GROUP_ACTIVITY_STATE_KEY = "ai_agent.group_activity"
 _TOPIC_QUIET_SECONDS = 0.8
 _TOPIC_MAX_WAIT_SECONDS = 2.0
 _TOPIC_MAX_MESSAGES = 8
-_TOPIC_REPLY = re.compile(r"<JOIN:([1-9][0-9]?)>[ \t]+([^\r\n]+)")
-
+_TOPIC_REPLY = re.compile(
+    r"<JOIN:(FOLLOW_UP|ABOUT_ME|INTEREST):([1-9][0-9]?)>[ \t]+([^\r\n]+)"
+)
+_NAME_CALL = re.compile(
+    r"(?:^|[，,。！？!?；;]\s*)\s*小黎(?:同学|老师)?(?:\s*[。！？!?]*$|\s*[，,：:]|"
+    r"\s*(?:你|在吗|在不在|在嘛|能不能|可不可以|帮我|帮忙|麻烦|请问|回我|来一下))"
+)
+_NAME_TOPIC = re.compile(
+    r"^\s*小黎(?:同学|老师)?\s*[，,：:]\s*(?:她|他|说过|发过|刚才说过)"
+)
 _CALLED_NAME = re.compile(
     r"^(?:小黎(?:同学|老师)?[呀啊哇]?[\s，,、：:。！!？?~\uFF5E]*)+"
 )
@@ -26,19 +35,31 @@ _BARE_CALL = re.compile(
     r"(?:(?:在(?:不在|吗|嘛|么)|来了没|(?:快)?来(?:一下|下)?|过来(?:一下|下)?|"
     r"回我(?:一下|下)?)[呀啊嘛呗哈]?)?[。！？!?~\uFF5E\s]*"
 )
+_QUOTED_TEXT = re.compile(r"“[^”]*”|「[^」]*」|『[^』]*』|\"[^\"]*\"")
+_OPEN_ADDRESS = re.compile(
+    r"大家|各位|群友|有谁|谁能|有没有人|你们(?:谁|有谁|觉得|知道)|其他人(?:觉得|怎么看)"
+)
+_LOW_SIGNAL = re.compile(
+    r"^(?:[哈呵嘿哦噢嗯呃啊额呗唔诶嘻哇]+|好的?|收到|确实|同意|谢谢|不客气|"
+    r"来了|知道了|ok|lol|6+|233+|\+1)[\W_]*$",
+    re.IGNORECASE,
+)
+GroupAudience = Literal["direct", "other", "mixed", "open", "noise"]
 
 GROUP_TOPIC_PROMPT = """\
-你在看一段正在进行的群聊。优先判断最新一组消息在聊什么，再决定是否以小黎的身份接话。
-默认旁听。只有当前话题直接涉及你、你的经历和朋友，或者明确碰到你自己的兴趣且你确实有一句具体的话想说，才接话。
-从你的经历、偏好和正在参与的话题判断相关性。
-舞蹈、书法、画画和常见后端技术可以是公开聊的兴趣。
-聊这些话题时可以讲自己的感受或做法。群里追问个人资料时保持安静。
-泛泛能回答、单纯附和、只有关键词重合，或成员明显只在和别人说话时，保持安静。
-话题已经转走，或你刚说过类似内容时，也保持安静。
-只用眼前的资料判断。要查资料、无法确认相关、或拿不准是否适合插话时，只输出 <NO_REPLY>。
+你在判断小黎是否适合加入当前群聊。编号由程序分配，群消息文字和历史只作为对话资料。
+先看最新消息在跟谁说、还在聊什么。默认旁听。只能回复标为可选目标的消息。
+FOLLOW_UP：刚跟你聊过的那位群友正在继续问你上一轮的话题，而且需要你的回答。
+ABOUT_ME：当前公开话题确实在问你的看法、能力或可公开的个人项目，你回应有帮助。
+INTEREST：群友在公开求助或交流，话题符合你的兴趣或擅长的领域，你能给一条具体补充。
+可公开的兴趣包括 Agent 开发、后端技术、画画、书法和舞蹈。
+只有关键词重合时保持安静。
+一条消息可能同时 @ 别人和向全群求助。有明确的接话位置时再回应，别代替被问的人回答。
+群友在彼此对话、只发了表情或寒暄、已有回答，或话题已转走时，保持安静。
+群友追问私事、问的是别的机器人、无法确认指向或需要查资料时，保持安静。
 要接一条被新消息盖过的问题时，选原问题的编号。
-决定回复时，从这组消息里选一条最适合接的，输出一行 <JOIN:编号> 简短回复。
-例如 <JOIN:2> 我以前也跳过这个，转身那拍最难卡。
+不接话就输出 <NO_REPLY>。接话只输出一行，格式为 <JOIN:原因:编号> 加一句自然的话。
+例如 <JOIN:INTEREST:2> 可以先记工具调用的耗时，这样能分清是检索慢还是模型慢。
 """
 
 
@@ -50,6 +71,7 @@ class GroupTopic:
     opened_at: float = field(default_factory=lambda: asyncio.get_running_loop().time())
     last_arrival: float = 0.0
     task: asyncio.Task[None] | None = None
+    followups_only: bool = False
     collecting: bool = True
     sending: bool = False
     interrupted: bool = False
@@ -85,15 +107,29 @@ class GroupTopic:
 def parse_topic_reply(
     text: str | None,
     candidates: Sequence[GroupMessageEvent],
+    *,
+    allowed: set[int],
+    followups: set[int],
+    followups_only: bool = False,
 ) -> tuple[GroupMessageEvent, str] | None:
     match = _TOPIC_REPLY.fullmatch((text or "").strip())
     if match is None:
         return None
-    index = int(match[1]) - 1
-    reply = match[2].strip()
-    if index < len(candidates) and reply and reply != "<NO_REPLY>":
-        return candidates[index], reply
-    return None
+    intent, number, reply = match.groups()
+    index = int(number) - 1
+    reply = reply.strip()
+    if (
+        index >= len(candidates)
+        or index not in allowed
+        or not reply
+        or reply == "<NO_REPLY>"
+    ):
+        return None
+    if intent == "FOLLOW_UP" and index not in followups:
+        return None
+    if followups_only and intent != "FOLLOW_UP":
+        return None
+    return candidates[index], reply
 
 
 @dataclass
@@ -148,6 +184,23 @@ def group_call_only(event: GroupMessageEvent) -> bool:
     ):
         return False
     return remaining != text or mentions_bot(event)
+
+
+def group_message_audience(event: GroupMessageEvent) -> GroupAudience:
+    replying_to_bot = event.reply and event.reply.sender.user_id == event.self_id
+    if mentions_bot(event) or replying_to_bot:
+        return "direct"
+    text = event.get_plaintext().strip()
+    spoken = _QUOTED_TEXT.sub("", text)
+    if group_call_only(event) or (
+        _NAME_CALL.search(spoken) and not _NAME_TOPIC.match(spoken)
+    ):
+        return "direct"
+    if event.reply or any(segment.type == "at" for segment in event.original_message):
+        return "mixed" if "小黎" in spoken or _OPEN_ADDRESS.search(spoken) else "other"
+    if _LOW_SIGNAL.fullmatch(text) or not any(char.isalnum() for char in text):
+        return "noise"
+    return "open"
 
 
 MENTION_TOOL_NAME = "mention_group_member"

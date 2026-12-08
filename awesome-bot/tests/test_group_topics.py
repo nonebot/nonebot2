@@ -3,9 +3,10 @@
 import asyncio
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import IsolatedAsyncioTestCase, TestCase
 
-from nonebot.adapters.onebot.v11 import GroupMessageEvent
+from nonebot.adapters.onebot.v11 import GroupMessageEvent, Message, MessageSegment
 
 SOURCE = (
     Path(__file__).resolve().parents[1] / "awesome_bot/plugins/ai_agent/group_reply.py"
@@ -52,15 +53,89 @@ class TopicReplyTests(TestCase):
         second = GroupMessageEvent.model_construct(message_id=11)
         candidates = [first, second]
         self.assertEqual(
-            group_reply.parse_topic_reply("<JOIN:2> 这题我遇到过。", candidates),
+            group_reply.parse_topic_reply(
+                "<JOIN:INTEREST:2> 这题我遇到过。",
+                candidates,
+                allowed={1},
+                followups=set(),
+            ),
             (second, "这题我遇到过。"),
         )
         for text in (
             "你好",
             "<NO_REPLY>",
-            "<JOIN:0> 哈哈",
-            "<JOIN:3> 哈哈",
-            "<JOIN:1>",
+            "<JOIN:INTEREST:0> 哈哈",
+            "<JOIN:INTEREST:3> 哈哈",
+            "<JOIN:INTEREST:2>",
+            "<JOIN:INTEREST:1> 别人的对话",
+            "<JOIN:FOLLOW_UP:2> 这个人刚没跟我聊",
+            "<JOIN:OTHER:2> 未知意图",
         ):
             with self.subTest(text=text):
-                self.assertIsNone(group_reply.parse_topic_reply(text, candidates))
+                self.assertIsNone(
+                    group_reply.parse_topic_reply(
+                        text,
+                        candidates,
+                        allowed={1},
+                        followups=set(),
+                    )
+                )
+
+    def test_only_real_followups_bypass_the_topic_cooldown(self) -> None:
+        event = GroupMessageEvent.model_construct(message_id=10)
+        self.assertEqual(
+            group_reply.parse_topic_reply(
+                "<JOIN:FOLLOW_UP:1> 第二种可以先看引用。",
+                [event],
+                allowed={0},
+                followups={0},
+                followups_only=True,
+            ),
+            (event, "第二种可以先看引用。"),
+        )
+        self.assertIsNone(
+            group_reply.parse_topic_reply(
+                "<JOIN:ABOUT_ME:1> 这是我的资料助手。",
+                [event],
+                allowed={0},
+                followups={0},
+                followups_only=True,
+            )
+        )
+
+
+class AudienceTests(TestCase):
+    def test_message_structure_and_text_help_decide_who_is_being_addressed(
+        self,
+    ) -> None:
+        for text, at, quote, expected in (
+            ("你怎么看", 123, None, "direct"),
+            ("那第二种呢", None, 123, "direct"),
+            ("小黎在吗", None, None, "direct"),
+            ("你把日志给我吧", 555, None, "other"),
+            ("好，那你改完再叫我", None, 555, "other"),
+            ("让小黎也帮我们看看日志吧", 555, None, "mixed"),
+            ("我贴张图，大家怎么看", 555, None, "mixed"),
+            ("小黎，这个日志你能看下吗", 555, None, "direct"),
+            ("小黎说的那种缓存还挺好用", None, None, "open"),
+            ("阿明复述了一句：『小黎，你来一下』", None, None, "open"),
+            ("那第二种呢", None, None, "open"),
+            ("哈哈哈😂", None, None, "noise"),
+        ):
+            with self.subTest(text=text, at=at, quote=quote):
+                message = Message(text)
+                original = MessageSegment.at(at) + message if at else message
+                reply = (
+                    SimpleNamespace(sender=SimpleNamespace(user_id=quote))
+                    if quote
+                    else None
+                )
+                event = GroupMessageEvent.model_construct(
+                    self_id=123,
+                    user_id=888,
+                    group_id=100,
+                    message=message,
+                    original_message=original,
+                    reply=reply,
+                )
+                self.assertEqual(group_reply.group_message_audience(event), expected)

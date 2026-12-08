@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator, Iterator, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from random import random
-from time import time
+from time import monotonic, time
 from typing import Literal, cast
 from weakref import WeakValueDictionary
 
@@ -35,8 +35,8 @@ from .group_reply import (
     MENTION_TOOL_NAME,
     GroupTopic,
     group_call_only,
+    group_message_audience,
     group_message_text,
-    mentions_bot,
     parse_topic_reply,
     reply_segments,
     resolve_mention,
@@ -99,6 +99,8 @@ _conversation_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionar
 _group_requests: dict[str, int] = {}
 _group_topics: dict[str, GroupTopic] = {}
 _group_topic_cooldowns: set[str] = set()
+_group_intent_cooldowns: set[str] = set()
+_recent_group_replies: dict[tuple[int, int, int], float] = {}
 _QUIET_WINDOW = 0.8
 _NO_REPLY = "<NO_REPLY>"
 _VOICE_REPLY_PREFIX = "<VOICE_REPLY>"
@@ -127,6 +129,8 @@ _SENTENCE_BREAK = re.compile(
 )
 _OPTIONAL_GROUP_REPLY_SECONDS = 8.0
 _TOPIC_RECHECK_MESSAGES = 6
+_GROUP_INTENT_PAUSE_SECONDS = 4.0
+_GROUP_FOLLOWUP_SECONDS = 30.0
 _CHAT_UNAVAILABLE = "聊天暂时出了点问题，等会儿再试试"
 _ADMIN_BUSY_ACK = "我在呢，刚看到"
 _ADMIN_REPLY_TIMEOUT = 8.0
@@ -142,12 +146,26 @@ def _should_answer(event: MessageEvent) -> bool:
 
 
 def _is_directed_group_message(event: GroupMessageEvent) -> bool:
-    if (
-        mentions_bot(event) or group_call_only(event)
-        or is_voice_command(event.get_plaintext())
-    ):
-        return True
-    return event.reply is not None and event.reply.sender.user_id == event.self_id
+    return (
+        is_voice_command(event.get_plaintext()) or group_message_audience(event) == "direct"
+    )
+
+
+def _can_follow_up(event: GroupMessageEvent) -> bool:
+    key = (event.self_id, event.group_id, event.user_id)
+    return _recent_group_replies.get(key, 0) > monotonic()
+
+
+def _remember_group_recipient(event: GroupMessageEvent) -> None:
+    key = (event.self_id, event.group_id, event.user_id)
+    expires = monotonic() + _GROUP_FOLLOWUP_SECONDS
+    _recent_group_replies[key] = expires
+
+    def expire() -> None:
+        if _recent_group_replies.get(key) == expires:
+            _recent_group_replies.pop(key, None)
+
+    asyncio.get_running_loop().call_later(_GROUP_FOLLOWUP_SECONDS, expire)
 
 
 def _remaining(deadline: float) -> float:
@@ -672,6 +690,8 @@ async def _send_reply(
                 raise
             logger.warning("NapCat 拒绝发送语音，改用文字回复")
         else:
+            if not sent and isinstance(event, GroupMessageEvent):
+                _remember_group_recipient(event)
             sent = True
             if is_voice:
                 break
@@ -679,41 +699,61 @@ async def _send_reply(
 
 
 async def _choose_group_topic_reply(
-    batch: Sequence[GroupMessageEvent],
+    batch: Sequence[GroupMessageEvent], *, followups_only: bool = False,
 ) -> tuple[GroupMessageEvent, str] | None:
     model = client
     if model is None:
         return None
+    audiences = [group_message_audience(event) for event in batch]
+    followups = {
+        index for index, event in enumerate(batch)
+        if audiences[index] in {"open", "mixed"} and _can_follow_up(event)
+    }
+    allowed = followups if followups_only else {
+        index for index, audience in enumerate(audiences) if audience in {"open", "mixed"}
+    }
+    if not allowed:
+        return None
     latest = batch[-1]
-    history = await load_history(
-        latest,
-        min(config.chat_history_limit, 12),
-        min(config.chat_history_max_chars, 3500),
-        batch_message_ids={event.message_id for event in batch},
+    history, personality = await asyncio.gather(
+        load_history(
+            latest,
+            min(config.chat_history_limit, 12),
+            min(config.chat_history_max_chars, 3500),
+            batch_message_ids={event.message_id for event in batch},
+        ),
+        load_personality(latest.self_id),
     )
-    lines = []
-    for index, event in enumerate(batch, start=1):
-        content = " ".join(group_message_text(event).split())[:800]
+    events = []
+    for index, event in enumerate(batch):
+        content = " ".join(group_message_text(event).split())[:400]
         if hints := media_hints(event.original_message):
             content = f"{content} {hints}".strip()
-        if event.reply and event.reply.sender.user_id == event.self_id:
-            content = f"[正在引用小黎的消息] {content}"
-        lines.append(f"{index}. {_format_context_message(event, content)}")
-    personality = await load_personality(latest.self_id)
+        events.append({
+            "编号": index + 1,
+            "可选目标": index in allowed,
+            "小黎刚回复过此人": index in followups,
+            "也在对别人说": audiences[index] in {"mixed", "other"},
+            "消息": _format_context_message(event, content),
+        })
     chat_prompt = build_system_prompt(time(), style_hints=personality.hints())
     prompt = f"{chat_prompt}\n\n{GROUP_TOPIC_PROMPT}"
+    if followups_only:
+        prompt += "\n这批只判断对你上一条回复的续问，可用原因只有 FOLLOW_UP。"
     response = await model.with_options(max_retries=0).chat.completions.create(
         model=config.chat_model,
         messages=[
             {"role": "system", "content": prompt},
             *history,
-            {"role": "user", "content": "最新一组群消息\n" + "\n".join(lines)},
+            {"role": "user", "content": json.dumps(events, ensure_ascii=False)},
         ],
         max_tokens=128,
         extra_body=reasoning_options(config.chat_model),
     )
     reply = response.choices[0].message.content if response.choices else None
-    return parse_topic_reply(reply, batch)
+    return parse_topic_reply(
+        reply, batch, allowed=allowed, followups=followups, followups_only=followups_only,
+    )
 
 
 async def _run_group_topic(
@@ -727,7 +767,8 @@ async def _run_group_topic(
     try:
         async with _reply_slot(lock, deadline):
             selected = await asyncio.wait_for(
-                _choose_group_topic_reply(batch), timeout=_remaining(deadline),
+                _choose_group_topic_reply(batch, followups_only=topic.followups_only),
+                timeout=_remaining(deadline),
             )
             if topic.interrupted or _group_requests.get(key):
                 return
@@ -739,7 +780,9 @@ async def _run_group_topic(
                     # 刷屏时仍可选回原问题，也可以根据后续对话放弃回复。
                     recent.insert(0, selected[0])
                 selected = await asyncio.wait_for(
-                    _choose_group_topic_reply(recent),
+                    _choose_group_topic_reply(
+                        recent, followups_only=topic.followups_only,
+                    ),
                     timeout=_remaining(deadline),
                 )
             if selected is None or topic.interrupted or _group_requests.get(key):
@@ -768,11 +811,7 @@ async def _run_group_topic(
 async def _handle_group_topic(
     bot: Bot, event: GroupMessageEvent, state: T_State, key: str,
 ) -> None:
-    if client is None or not (
-        event.get_plaintext().strip() or is_sticker_reaction(event.original_message)
-    ):
-        return
-    if _group_requests.get(key) or key in _group_topic_cooldowns:
+    if client is None or _group_requests.get(key):
         return
     budget = min(config.group_reply_timeout_seconds, _OPTIONAL_GROUP_REPLY_SECONDS)
     if not _remaining(_group_deadline(event, budget)):
@@ -780,7 +819,13 @@ async def _handle_group_topic(
     if topic := _group_topics.get(key):
         topic.add(event)
         return
-    topic = GroupTopic()
+    if group_message_audience(event) not in {"open", "mixed"}:
+        return
+    # 风险较低的续问保留入口。其他话题在忙群中合批限频。
+    followups_only = key in _group_topic_cooldowns or key in _group_intent_cooldowns
+    if followups_only and not _can_follow_up(event):
+        return
+    topic = GroupTopic(followups_only=followups_only)
     topic.add(event)
     _group_topics[key] = topic
     topic.task = asyncio.create_task(_run_group_topic(bot, state, key, topic, budget))
@@ -791,6 +836,11 @@ async def _handle_group_topic(
             raise
     finally:
         del _group_topics[key]
+        if not followups_only:
+            _group_intent_cooldowns.add(key)
+            asyncio.get_running_loop().call_later(
+                _GROUP_INTENT_PAUSE_SECONDS, _group_intent_cooldowns.discard, key,
+            )
 
 
 def _choose_reply_mode(
@@ -827,6 +877,7 @@ async def _ask_group_caller(
         event, Message(MessageSegment.text(text)),
         at_sender=event.anonymous is None, **options,
     )
+    _remember_group_recipient(event)
 
 
 async def _reply_directly(

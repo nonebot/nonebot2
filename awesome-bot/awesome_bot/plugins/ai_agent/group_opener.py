@@ -12,7 +12,7 @@ from nonebot.message import event_preprocessor
 from openai import APIError, AsyncOpenAI
 
 from .config import Config
-from .group_reply import group_message_text
+from .group_reply import group_message_audience, group_message_text
 from .life_routine import busy_focus_end
 from .memory import load_history
 from .minimax import reasoning_options
@@ -28,7 +28,7 @@ _OPENING_PROMPT = """
 群里的上一段聊天已经安静了一会儿。想一件适合你自然开启的话题，默认保持安静。
 只参考这个群最近的消息和能公开分享的小黎设定。画画、书法、舞蹈和常见后端技术是可以聊的兴趣。
 有明确的未聊完的问题，或你能从刚才的话题带来新的、有趣的关联时，可以简单分享或提个具体问题。
-大家已经道别、话题太私密、只剩泛泛的寒暄，或想不到自然接点时，只输出 <NO_REPLY>。
+成员在彼此说话、大家已经道别、话题私密或没有自然接点时，只输出 <NO_REPLY>。
 别复制群友原话、假称自己做过某件事，或为了热闹发送套话。
 要发就以 <OPEN> 开头，后面接一句短话。
 """
@@ -81,6 +81,8 @@ class GroupOpener:
                     continue
                 event = window.latest
                 if not isinstance(get_bots().get(key[0]), Bot):
+                    return
+                if group_message_audience(event) != "open":
                     return
                 if persona_config.muse_auto_life_enabled and busy_focus_end(
                     key[0], datetime.now(BEIJING_TIME),
