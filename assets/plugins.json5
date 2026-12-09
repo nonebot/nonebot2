@@ -12153,4 +12153,11 @@
     ],
     "is_official": false
   },
+  {
+    "module_name": "nonebot_plugin_spg",
+    "project_link": "nonebot-plugin-spg",
+    "author_id": 121467598,
+    "tags": [],
+    "is_official": false
+  },
 ]
