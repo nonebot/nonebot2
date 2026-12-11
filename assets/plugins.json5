@@ -12160,4 +12160,24 @@
     "tags": [],
     "is_official": false
   },
+  {
+    "module_name": "nonebot_plugin_efthelper",
+    "project_link": "nonebot-plugin-efthelper",
+    "author_id": 79359306,
+    "tags": [
+      {
+        "label": "server",
+        "color": "#ea5252"
+      },
+      {
+        "label": "eft",
+        "color": "#52eacf"
+      },
+      {
+        "label": "func",
+        "color": "#e9f279"
+      }
+    ],
+    "is_official": false
+  },
 ]
