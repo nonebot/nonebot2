@@ -21,20 +21,9 @@ NoneBot 内置的配置项列表及含义可以在[内置配置项](#内置配�
 
 :::warning[注意]
 
-NoneBot 自 2.2.0 起兼容了 Pydantic v1 与 v2 版本，以下文档中 Pydantic 相关示例均采用 v2 版本用法。
+NoneBot 要求使用 Pydantic v2（最低版本为 2.2.0），本文的示例均采用 v2 的用法。
 
-如果在使用商店或其他第三方插件的过程中遇到 Pydantic 相关警告或报错，例如：
-
-```python
-pydantic_core._pydantic_core.ValidationError: 1 validation error for Config
-  Input should be a valid dictionary or instance of Config [type=model_type, input_value=Config(...), input_type=Config]
-```
-
-请考虑降级 Pydantic 至 v1 版本：
-
-```bash
-pip install --force-reinstall 'pydantic~=1.10'
-```
+如果你使用的插件或适配器仍依赖 Pydantic v1，请先将它们更新到支持 v2 的版本，再升级 NoneBot。维护插件或适配器时，可参考 [Pydantic 官方迁移指南](https://docs.pydantic.dev/latest/migration/)更新代码。
 
 :::
 
