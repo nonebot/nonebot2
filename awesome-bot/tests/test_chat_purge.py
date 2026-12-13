@@ -53,9 +53,7 @@ class ChatPurgeTests(IsolatedAsyncioTestCase):
         query = fetch_call.args[0]
         self.assertIn("self_id=:self_id", query)
         self.assertIn("user_id=:target_id", query)
-        self.assertEqual(
-            fetch_call.kwargs["values"]["target_id"], "2001"
-        )
+        self.assertEqual(fetch_call.kwargs["values"]["target_id"], "2001")
 
         statements = [call.args[0] for call in pool.execute.await_args_list]
         self.assertTrue(

@@ -36,7 +36,9 @@ def stub(name: str, **exports: object) -> ModuleType:
 
 modules = {
     PACKAGE: package,
-    f"{PACKAGE}.life.life_sleep": stub(f"{PACKAGE}.life.life_sleep", clear_sleep_messages=Mock()),
+    f"{PACKAGE}.life.life_sleep": stub(
+        f"{PACKAGE}.life.life_sleep", clear_sleep_messages=Mock()
+    ),
     f"{PACKAGE}.memory.long_term": stub(
         f"{PACKAGE}.memory.long_term", hold_private_memory=memory_lock
     ),

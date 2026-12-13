@@ -368,9 +368,10 @@ chat = on_message(rule=_should_answer, priority=99, block=True)
 
 @sleeping_messages.handle()
 async def hold_sleeping_message(event: MessageEvent) -> None:
-    if not (isinstance(event, PrivateMessageEvent) or (
-        isinstance(event, GroupMessageEvent) and _is_directed_group_message(event)
-    )):
+    if not (
+        isinstance(event, PrivateMessageEvent)
+        or (isinstance(event, GroupMessageEvent) and _is_directed_group_message(event))
+    ):
         return
     if wake_at := sleeping_for(event):
         await remember_sleep_message(event, wake_at)
@@ -1490,9 +1491,13 @@ async def _run_group_topic(
             )
             if selected is None or topic.interrupted or _group_requests.get(key):
                 return
-            if _remaining(deadline) and await _send_group_topic_choice(
-                bot, state, topic, selected, deadline
-            ) and config.group_topic_cooldown_seconds > 0:
+            if (
+                _remaining(deadline)
+                and await _send_group_topic_choice(
+                    bot, state, topic, selected, deadline
+                )
+                and config.group_topic_cooldown_seconds > 0
+            ):
                 _group_topic_cooldowns.add(key)
                 asyncio.get_running_loop().call_later(
                     config.group_topic_cooldown_seconds,

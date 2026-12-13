@@ -224,8 +224,13 @@ async def use_persona_memory(
                     **{
                         key: arguments[key]
                         for key in (
-                            "title", "content", "state", "planned_start",
-                            "planned_end", "actual_start", "actual_end",
+                            "title",
+                            "content",
+                            "state",
+                            "planned_start",
+                            "planned_end",
+                            "actual_start",
+                            "actual_end",
                         )
                         if key in arguments
                     },
@@ -270,12 +275,10 @@ async def request_life(
             limit=20,
         )
         if request_id and not result.events:
-            legacy_id = "legacy-" + hashlib.sha256(
-                str(request_id).encode()
-            ).hexdigest()[:24]
-            result = await client.search_events(
-                persona_id, event_id=legacy_id, limit=1
+            legacy_id = (
+                "legacy-" + hashlib.sha256(str(request_id).encode()).hexdigest()[:24]
             )
+            result = await client.search_events(persona_id, event_id=legacy_id, limit=1)
         return {
             "memories": [item.model_dump(mode="json") for item in result.events],
             "skill_version": result.skill_version,

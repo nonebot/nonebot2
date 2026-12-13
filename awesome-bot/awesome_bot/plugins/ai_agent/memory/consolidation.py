@@ -157,18 +157,14 @@ async def _extract(payload: dict) -> ReviewDraft:
         raise TypeError("记忆整理缺少有效摘要")
     return ReviewDraft(
         summary=data["summary"][:_MAX_SUMMARY_CHARS],
-        observations=_validated_items(
-            ObservationDraft, data.get("observations")
-        ),
+        observations=_validated_items(ObservationDraft, data.get("observations")),
         profile_summary=(
             data.get("profile_summary", "")
             if isinstance(data.get("profile_summary", ""), str)
             else ""
         )[:1000],
         memories=_validated_items(long_term.MemoryDraft, data.get("memories")),
-        self_events=_validated_items(
-            long_term.SelfEventDraft, data.get("self_events")
-        ),
+        self_events=_validated_items(long_term.SelfEventDraft, data.get("self_events")),
     )
 
 
@@ -216,9 +212,7 @@ async def _save_memories(
         count += 1
         if replaced is not None:
             active.discard(replaced)
-        await long_term._sync_index(
-            scope, memory_id, (replaced,) if replaced else ()
-        )
+        await long_term._sync_index(scope, memory_id, (replaced,) if replaced else ())
     return count
 
 
@@ -298,8 +292,7 @@ def _observations_from_draft(
             description
             and sources
             and all(
-                source_owner.get(source_id) == item.user_id
-                for source_id in sources
+                source_owner.get(source_id) == item.user_id for source_id in sources
             )
             and (
                 conversation.message_type == "group"
@@ -352,8 +345,7 @@ async def _save_self_statements(
     self_rows = [
         row
         for row in rows
-        if row["direction"] == "outgoing"
-        and row["user_id"] == conversation.self_id
+        if row["direction"] == "outgoing" and row["user_id"] == conversation.self_id
     ]
     await long_term._save_self_events(
         (int(conversation.self_id), int(peer)), self_rows, draft.self_events

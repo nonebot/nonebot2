@@ -673,9 +673,7 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
             )
         self.assertEqual(result.event.state, "planned")
         self.assertEqual(seen[0]["expected_revision"], 0)
-        self.assertEqual(
-            seen[0]["event"]["planned_start"], "2026-12-08T12:00:00+08:00"
-        )
+        self.assertEqual(seen[0]["event"]["planned_start"], "2026-12-08T12:00:00+08:00")
 
     async def test_planner_rejects_invalid_dependencies_before_reply(self) -> None:
         invalid = {
@@ -724,7 +722,9 @@ class DailyLifeTests(IsolatedAsyncioTestCase):
         create = AsyncMock(
             side_effect=[
                 SimpleNamespace(
-                    choices=[SimpleNamespace(message=SimpleNamespace(content="calendar"))]
+                    choices=[
+                        SimpleNamespace(message=SimpleNamespace(content="calendar"))
+                    ]
                 ),
                 SimpleNamespace(
                     choices=[

@@ -9,7 +9,8 @@ from unittest.mock import AsyncMock, patch
 from nonebot.adapters.onebot.v11 import Message, MessageSegment, PrivateMessageEvent
 
 MODULE = (
-    Path(__file__).resolve().parents[1] / "awesome_bot/plugins/ai_agent/media/image_ocr.py"
+    Path(__file__).resolve().parents[1]
+    / "awesome_bot/plugins/ai_agent/media/image_ocr.py"
 )
 
 

@@ -28,17 +28,25 @@ with patch("nonebot.get_plugin_config", side_effect=lambda model: model()):
 class PersonaMemoryTests(IsolatedAsyncioTestCase):
     async def test_scheduled_note_uses_event_and_skill_endpoints(self) -> None:
         saved = muse_life.StoredLifeEvent(
-            event_id="legacy-123", revision=1, title="读书心得", content="记下一点收获",
-            kind="note", state="done", on_date="2026-12-08",
+            event_id="legacy-123",
+            revision=1,
+            title="读书心得",
+            content="记下一点收获",
+            kind="note",
+            state="done",
+            on_date="2026-12-08",
             actual_start="2026-12-08T20:00:00+08:00",
             actual_end="2026-12-08T20:00:00+08:00",
-            source="autonomous", visibility="trusted",
+            source="autonomous",
+            visibility="trusted",
         )
         client = SimpleNamespace(
             search_events=AsyncMock(),
-            skill=AsyncMock(return_value=muse_life.PersonaSkill(
-                name="xiaoli-life", version="v2", content="记忆"
-            )),
+            skill=AsyncMock(
+                return_value=muse_life.PersonaSkill(
+                    name="xiaoli-life", version="v2", content="记忆"
+                )
+            ),
         )
         with (
             patch.object(persona, "life_client", return_value=client),
@@ -47,9 +55,13 @@ class PersonaMemoryTests(IsolatedAsyncioTestCase):
             ) as write,
         ):
             result = await persona.request_life(
-                "1001", "", {
-                    "request_id": "daily-life-2026-12-08", "title": "读书心得",
-                    "content": "记下一点收获", "state": "done",
+                "1001",
+                "",
+                {
+                    "request_id": "daily-life-2026-12-08",
+                    "title": "读书心得",
+                    "content": "记下一点收获",
+                    "state": "done",
                     "recorded_at": "2026-12-08T20:00:00+08:00",
                 },
             )
@@ -125,9 +137,13 @@ class PersonaMemoryTests(IsolatedAsyncioTestCase):
         with (
             patch.object(persona, "config", settings),
             patch.object(persona, "get_driver", return_value=driver),
-            patch.object(muse_life.MuseLifeClient, "_http", lambda _self: make_client(
-                "http://muse.local", {"Authorization": "Bearer test"}, 3
-            )),
+            patch.object(
+                muse_life.MuseLifeClient,
+                "_http",
+                lambda _self: make_client(
+                    "http://muse.local", {"Authorization": "Bearer test"}, 3
+                ),
+            ),
         ):
             await namespace["use_persona_memory"](
                 "remember_life", remember, event, "1:0"

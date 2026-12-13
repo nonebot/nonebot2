@@ -149,9 +149,7 @@ class DailyEntry(BaseModel):
 
     @model_validator(mode="after")
     def require_plan_times(self) -> "DailyEntry":
-        if self.state == "planned" and not (
-            self.planned_start and self.planned_end
-        ):
+        if self.state == "planned" and not (self.planned_start and self.planned_end):
             raise ValueError("计划记录需要有依据的起止时间")
         return self
 

@@ -1,7 +1,5 @@
 """Recognize group members by QQ names and names grounded in conversation."""
 
-
-
 import asyncio
 import json
 import re

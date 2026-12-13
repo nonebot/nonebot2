@@ -34,10 +34,14 @@ WEB_SEARCH_TOOL: ChatCompletionToolUnionParam = {
         ),
         "parameters": {
             "type": "object",
-            "properties": {"query": {
-                "type": "string", "description": "公开网页搜索关键词",
-                "minLength": 1, "maxLength": _MAX_QUERY_LENGTH,
-            }},
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "公开网页搜索关键词",
+                    "minLength": 1,
+                    "maxLength": _MAX_QUERY_LENGTH,
+                }
+            },
             "required": ["query"],
             "additionalProperties": False,
         },
@@ -96,15 +100,18 @@ async def search_web(settings: Config, query: object) -> str:
         return _search_payload("unavailable")
     if not isinstance(query, str) or not (query := " ".join(query.split())):
         return _search_payload("invalid_query")
-    if len(query) > _MAX_QUERY_LENGTH or key in query or (
-        settings.chat_api_key and settings.chat_api_key in query
+    if (
+        len(query) > _MAX_QUERY_LENGTH
+        or key in query
+        or (settings.chat_api_key and settings.chat_api_key in query)
     ):
         return _search_payload("invalid_query")
     try:
         async with asyncio.timeout(_TIMEOUT_SECONDS), httpx.AsyncClient() as http:
             response = await http.post(
                 f"{settings.minimax_base_url}/v1/coding_plan/search",
-                headers={"Authorization": f"Bearer {key}"}, json={"q": query},
+                headers={"Authorization": f"Bearer {key}"},
+                json={"q": query},
             )
             response.raise_for_status()
             domains = tuple(match.lower() for match in _SITE.findall(query))
@@ -134,18 +141,23 @@ def _parse_search_results(payload: object, domains: tuple[str, ...]) -> str:
         if not snippet or not _valid_link(link, domains) or link in seen:
             continue
         seen.add(link)
-        sources.append({
-            "id": len(sources) + 1, "url": link,
-            "title": _clean_text(item.get("title"), 120),
-            "snippet": snippet, "date": _clean_text(item.get("date"), 40),
-        })
+        sources.append(
+            {
+                "id": len(sources) + 1,
+                "url": link,
+                "title": _clean_text(item.get("title"), 120),
+                "snippet": snippet,
+                "date": _clean_text(item.get("date"), 40),
+            }
+        )
         if len(sources) >= _MAX_RESULTS:
             break
     return _search_payload("ok" if sources else "no_results", sources)
 
 
 def append_search_sources(
-    text: str, messages: Sequence[ChatCompletionMessageParam],
+    text: str,
+    messages: Sequence[ChatCompletionMessageParam],
 ) -> str:
     """在模型总结后用工具实际返回的链接解析引用编号。"""
     for message in reversed(messages):

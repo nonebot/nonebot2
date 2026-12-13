@@ -1,7 +1,5 @@
 """Explicit, administrator-only use of group context from QQ private chat."""
 
-
-
 from __future__ import annotations
 
 import asyncio

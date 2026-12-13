@@ -119,6 +119,7 @@ async def search_messages(
         raise ValueError("召回数量必须是 1 到 100 的整数")
     if not message_record_ids:
         return {"ids": [[]], "documents": [[]], "metadatas": [[]], "distances": [[]]}
+
     def search(collection):
         scope_filter = [
             {"record_type": "message"},

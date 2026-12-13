@@ -419,7 +419,9 @@ def _action(text: str) -> tuple[Action, str] | None:
     if action := _COMMANDS.get(command):
         return action, argument
     natural = re.fullmatch(
-        r"(?:请)?(?:帮我记住|记住(?=我|[ ：:，,]))[ ：:，,]*(.*)", text.strip(), re.S
+        r"(?:请)?(?:帮我记住|记住(?=我|[ ：:，,]))[ ：:，,]*(.*)",
+        text.strip(),
+        re.DOTALL,
     )
     return ("remember", natural[1]) if natural else None
 
@@ -476,9 +478,7 @@ async def _manage(
         memory_id, replaced = await db.save_memory(
             scope,
             user_id,
-            db.MemoryWrite(
-                content, "fact", {row["id"] for row in sources}, replace_id
-            ),
+            db.MemoryWrite(content, "fact", {row["id"] for row in sources}, replace_id),
         )
     except ValueError:
         return "这条记忆已失效或来源已撤回，请发 /记忆 查看有效记录。"

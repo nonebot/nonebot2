@@ -5,8 +5,7 @@ from runpy import run_path
 from unittest import IsolatedAsyncioTestCase
 
 MODULE = (
-    Path(__file__).resolve().parents[1]
-    / "awesome_bot/plugins/ai_agent/personality.py"
+    Path(__file__).resolve().parents[1] / "awesome_bot/plugins/ai_agent/personality.py"
 )
 
 

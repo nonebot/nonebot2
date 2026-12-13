@@ -53,9 +53,9 @@ async def persist_group_aliases(
         group_id,
         [
             GroupAliasEvidence(
-                int(getattr(fact, "user_id")),
-                str(getattr(fact, "alias")),
-                tuple(getattr(fact, "message_ids")),
+                int(fact.user_id),
+                str(fact.alias),
+                tuple(fact.message_ids),
             )
             for fact in facts
         ],

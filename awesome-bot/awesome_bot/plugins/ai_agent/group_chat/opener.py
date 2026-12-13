@@ -1,7 +1,5 @@
 """Give an active QQ group one chance to restart a natural conversation."""
 
-
-
 import asyncio
 from dataclasses import dataclass
 from datetime import datetime
@@ -112,9 +110,7 @@ class GroupOpener:
                     text
                     and random() < self.settings.group_idle_open_chance
                     and isinstance(bot, Bot)
-                    and not sleeping_until(
-                        key[0], datetime.now(BEIJING_TIME)
-                    )
+                    and not sleeping_until(key[0], datetime.now(BEIJING_TIME))
                 ):
                     await asyncio.wait_for(
                         bot.send_group_msg(

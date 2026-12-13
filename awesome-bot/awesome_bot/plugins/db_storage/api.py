@@ -34,10 +34,10 @@ __all__ = [
     "find_recent_group_messages_by_sender",
     "get_recent_messages",
     "index_memory",
-    "search_chat_messages",
-    "search_memories",
     "read_group_summary",
     "read_private_profile",
+    "search_chat_messages",
+    "search_memories",
 ]
 
 

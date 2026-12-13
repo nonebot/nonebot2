@@ -53,13 +53,21 @@ with (
 
 class SelfMemoryTests(IsolatedAsyncioTestCase):
     def test_model_output_accepts_a_dated_self_event(self) -> None:
-        extraction = memory.Extraction.model_validate_json(json.dumps({
-            "memories": [],
-            "self_events": [{
-                "source_id": 42, "kind": "meal", "on_date": "2026-12-08",
-                "summary": "午饭吃了面",
-            }],
-        }))
+        extraction = memory.Extraction.model_validate_json(
+            json.dumps(
+                {
+                    "memories": [],
+                    "self_events": [
+                        {
+                            "source_id": 42,
+                            "kind": "meal",
+                            "on_date": "2026-12-08",
+                            "summary": "午饭吃了面",
+                        }
+                    ],
+                }
+            )
+        )
         self.assertEqual(extraction.self_events[0].on_date, date(2026, 12, 8))
 
     async def test_matching_meal_is_promoted_to_verified_routine_event(self) -> None:
@@ -68,10 +76,14 @@ class SelfMemoryTests(IsolatedAsyncioTestCase):
         )
         client = SimpleNamespace(skill=AsyncMock())
         rows = [{"id": 42, "text_content": "今天午饭吃了面", "time": 1796731200}]
-        drafts = [memory.SelfEventDraft(
-            source_id=42, kind="meal", on_date=date(2026, 12, 8),
-            summary="午饭吃了面",
-        )]
+        drafts = [
+            memory.SelfEventDraft(
+                source_id=42,
+                kind="meal",
+                on_date=date(2026, 12, 8),
+                summary="午饭吃了面",
+            )
+        ]
         with (
             patch.object(memory, "persona_config", settings),
             patch.object(memory, "life_client", return_value=client),
@@ -92,9 +104,14 @@ class SelfMemoryTests(IsolatedAsyncioTestCase):
         )
         client = SimpleNamespace(skill=AsyncMock())
         rows = [{"id": 42, "text_content": "我去逛书店了", "time": 1796731200}]
-        drafts = [memory.SelfEventDraft(
-            source_id=42, kind="other", on_date=date(2026, 12, 8), summary="去逛了书店"
-        )]
+        drafts = [
+            memory.SelfEventDraft(
+                source_id=42,
+                kind="other",
+                on_date=date(2026, 12, 8),
+                summary="去逛了书店",
+            )
+        ]
         with (
             patch.object(memory, "persona_config", settings),
             patch.object(memory, "life_client", return_value=client),
@@ -116,9 +133,14 @@ class SelfMemoryTests(IsolatedAsyncioTestCase):
             muse_api_token="token", xiaoli_trusted_qq_users={"551"}
         )
         rows = [{"id": 42, "text_content": "密码是 abc", "time": 1796731200}]
-        drafts = [memory.SelfEventDraft(
-            source_id=42, kind="other", on_date=date(2026, 12, 8), summary="去逛了书店"
-        )]
+        drafts = [
+            memory.SelfEventDraft(
+                source_id=42,
+                kind="other",
+                on_date=date(2026, 12, 8),
+                summary="去逛了书店",
+            )
+        ]
         with (
             patch.object(memory, "persona_config", settings),
             patch.object(memory, "get_driver", return_value=driver),

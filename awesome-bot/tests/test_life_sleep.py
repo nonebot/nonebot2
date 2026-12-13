@@ -63,9 +63,9 @@ class LifeSleepTests(IsolatedAsyncioTestCase):
             self.assertFalse(
                 any(
                     period["activity"] == "睡觉"
-                    for period in clock.life_time_snapshot(
-                        "1001", now, trusted=False
-                    )["day_timeline"]
+                    for period in clock.life_time_snapshot("1001", now, trusted=False)[
+                        "day_timeline"
+                    ]
                 )
             )
 
