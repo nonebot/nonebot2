@@ -1517,15 +1517,15 @@ wheels = [
 
 [[package]]
 name = "nb-autodoc"
-version = "1.0.4"
+version = "1.0.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/fc/36/07ffb6434e5a8554f89a5e1f405da67df8399b2f18a221199a3012e10010/nb_autodoc-1.0.4.tar.gz", hash = "sha256:57566cc074aa46de5d367bc6406364ade87956f7d0e6e30ce5fc2af64af912a0", size = 62982, upload-time = "2026-03-15T11:18:07.647Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/da/8b/4fdced7a4b3d926063c41fcf3e516f24658662d4f542e08b186af795b857/nb_autodoc-1.0.5.tar.gz", hash = "sha256:bba835d1b50d0ad0aa3e905884f55ece85af812d09621fbaa63d72917d0a7226", size = 120221, upload-time = "2026-12-14T08:24:57.854Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3d/69/8c46be71fab80e7fee5b474eccf2efd234d5c72022a834807d54766199ba/nb_autodoc-1.0.4-py3-none-any.whl", hash = "sha256:68a75ee461dfc895efd5c31ced653dc7de1983605f65e701541d0eb172290032", size = 53035, upload-time = "2026-03-15T11:18:06.26Z" },
+    { url = "https://files.pythonhosted.org/packages/30/2b/7489b3c568183ac7cedda9be3b80520161dd9a5ede9b97a02677e91e5d32/nb_autodoc-1.0.5-py3-none-any.whl", hash = "sha256:bbde8d040faec98ed64f624c9a16627ba1ec703544f219b49c7ac9a44ef3906c", size = 55507, upload-time = "2026-12-14T08:24:56.222Z" },
 ]
 
 [[package]]
@@ -1648,7 +1648,7 @@ provides-extras = ["websockets", "httpx", "httpx2", "aiohttp", "quart", "fastapi
 [package.metadata.requires-dev]
 dev = [
     { name = "coverage-conditional-plugin", specifier = ">=0.9.0,<0.10.0" },
-    { name = "nb-autodoc", specifier = ">=1.0.4,<2.0.0" },
+    { name = "nb-autodoc", specifier = ">=1.0.5,<2.0.0" },
     { name = "nonebug", specifier = ">=0.4.1,<0.5.0" },
     { name = "nonemoji", specifier = ">=0.1.2,<0.2.0" },
     { name = "pre-commit", specifier = ">=4.0.0,<5.0.0" },
@@ -1660,7 +1660,7 @@ dev = [
     { name = "werkzeug", specifier = ">=2.3.6,<4.0.0" },
     { name = "wsproto", specifier = ">=1.2.0,<2.0.0" },
 ]
-docs = [{ name = "nb-autodoc", specifier = ">=1.0.4,<2.0.0" }]
+docs = [{ name = "nb-autodoc", specifier = ">=1.0.5,<2.0.0" }]
 pydantic-v1 = [{ name = "pydantic", specifier = ">=1.10.0,<2.0.0" }]
 pydantic-v2 = [{ name = "pydantic", specifier = ">=2.0.0,<3.0.0" }]
 test = [
