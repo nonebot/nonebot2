@@ -12160,4 +12160,16 @@
     "tags": [],
     "is_official": false
   },
+  {
+    "module_name": "nonebot_plugin_gemini_toolkit",
+    "project_link": "nonebot-plugin-gemini-toolkit",
+    "author_id": 122811297,
+    "tags": [
+      {
+        "label": "Gemini",
+        "color": "#ea5252"
+      }
+    ],
+    "is_official": false
+  },
 ]
