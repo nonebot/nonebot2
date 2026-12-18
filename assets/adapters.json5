@@ -383,4 +383,19 @@
     ],
     "is_official": false
   },
+  {
+    "module_name": "nonebot.adapters.teamspeak",
+    "project_link": "nonebot-adapter-teamspeak",
+    "name": "TeamSpeak",
+    "desc": "TeamSpeak适配器",
+    "author_id": 73932916,
+    "homepage": "https://github.com/BalconyJH/nonebot-adapter-teamspeak",
+    "tags": [
+      {
+        "label": "TeamSpeak",
+        "color": "#2580c3"
+      }
+    ],
+    "is_official": false
+  },
 ]
