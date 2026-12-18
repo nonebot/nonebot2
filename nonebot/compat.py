@@ -190,8 +190,11 @@ if PYDANTIC_V2:  # pragma: pydantic-v2
 
             See: https://github.com/pydantic/pydantic/issues/9834
             """
+            # The annotation is only known at runtime, so `Annotated[...]` here is
+            # a runtime type form rather than a static type expression.
+            annotated_type: Any = Annotated[self.annotation, self.field_info]
             return TypeAdapter(
-                Annotated[self.annotation, self.field_info],
+                annotated_type,
                 config=None if self._annotation_has_config() else DEFAULT_CONFIG,
             )
 
