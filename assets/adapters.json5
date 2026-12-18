@@ -383,4 +383,19 @@
     ],
     "is_official": false
   },
+  {
+    "module_name": "nonebot.adapters.newtspeak",
+    "project_link": "nonebot-adapter-newtspeak",
+    "name": "NewtSpeak",
+    "desc": "NewtSpeak适配器",
+    "author_id": 73932916,
+    "homepage": "https://github.com/BalconyJH/nonebot-adapter-newtspeak",
+    "tags": [
+      {
+        "label": "NewtSpeak",
+        "color": "#f95e99"
+      }
+    ],
+    "is_official": false
+  },
 ]
