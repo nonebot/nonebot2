@@ -12160,4 +12160,16 @@
     "tags": [],
     "is_official": false
   },
+  {
+    "module_name": "nonebot_plugin_hvv_acgn",
+    "project_link": "nonebot-plugin-hvv-acgn",
+    "author_id": 106637358,
+    "tags": [
+      {
+        "label": "抽卡",
+        "color": "#52eae9"
+      }
+    ],
+    "is_official": false
+  },
 ]
