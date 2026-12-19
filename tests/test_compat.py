@@ -1,5 +1,5 @@
 from dataclasses import dataclass
-from typing import Annotated, Any
+from typing import Annotated, Any, Self
 
 from pydantic import BaseModel, ValidationError
 import pytest
@@ -124,14 +124,10 @@ def test_model_validator():
             return data
 
         @model_validator(mode="after")
-        @classmethod
-        def test_validator_after(cls, data: Any) -> Any:
-            if isinstance(data, dict):
-                if data["bar"] == "test":
-                    raise ValueError("bar should not be test")
-            elif data.bar == "test":
+        def test_validator_after(self) -> Self:
+            if self.bar == "test":
                 raise ValueError("bar should not be test")
-            return data
+            return self
 
     assert type_validate_python(TestModel, {"bar": "aaa"}).foo == 1
 
