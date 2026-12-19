@@ -12160,4 +12160,20 @@
     "tags": [],
     "is_official": false
   },
+  {
+    "module_name": "nonebot_plugin_galguess",
+    "project_link": "nonebot-plugin-galguess",
+    "author_id": 118712549,
+    "tags": [
+      {
+        "label": "GalGame",
+        "color": "#ea5252"
+      },
+      {
+        "label": "跨平台",
+        "color": "#75cb61"
+      }
+    ],
+    "is_official": false
+  },
 ]
