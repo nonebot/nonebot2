@@ -1,6 +1,7 @@
 from typing import Any
 
 import anyio
+from anyio.lowlevel import checkpoint
 from nonebug import App
 import pytest
 
@@ -22,6 +23,40 @@ async def test_bot_call_api(app: App):
         ctx.should_call_api("test", {}, exception=RuntimeError("test"))
         with pytest.raises(RuntimeError, match="test"):
             await bot.call_api("test")
+
+
+@pytest.mark.anyio
+async def test_bot_api_hooks_awaitable(app: App, monkeypatch: pytest.MonkeyPatch):
+    class CallingHook:
+        def __init__(self, data: dict[str, Any]):
+            self.data = data
+
+        def __await__(self):
+            yield from checkpoint().__await__()
+            self.data["ready"] = True
+
+    class CalledHook:
+        def __init__(self, exception: Exception | None, result: Any):
+            self.exception = exception
+            self.result = result
+
+        def __await__(self):
+            yield from checkpoint().__await__()
+            raise MockApiException((self.exception, self.result))
+
+    monkeypatch.setattr(Bot, "_calling_api_hook", set())
+    monkeypatch.setattr(Bot, "_called_api_hook", set())
+    Bot.on_calling_api(lambda bot, api, data: CallingHook(data))
+    Bot.on_called_api(lambda bot, exc, api, data, result: CalledHook(exc, result))
+
+    async with app.test_api() as ctx:
+        bot = ctx.create_bot()
+        ctx.should_call_api("test", {"ready": True}, 42)
+        assert await bot.call_api("test") == (None, 42)
+
+        error = RuntimeError("test")
+        ctx.should_call_api("test", {"ready": True}, exception=error)
+        assert await bot.call_api("test") == (error, None)
 
 
 @pytest.mark.anyio
