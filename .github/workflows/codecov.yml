@@ -20,24 +20,16 @@ jobs:
     name: Test Coverage
     runs-on: ${{ matrix.os }}
     concurrency:
-      group: test-coverage-${{ github.ref }}-${{ matrix.os }}-${{ matrix.python-version }}-${{ matrix.env }}
+      group: test-coverage-${{ github.ref }}-${{ matrix.os }}-${{ matrix.python-version }}
       cancel-in-progress: true
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.11", "3.12", "3.13", "3.14", "3.15"]
         os: [ubuntu-latest, windows-latest, macos-latest]
-        env: [pydantic-v1, pydantic-v2]
-        exclude:
-          # pydantic v1 与兼容它的 fastapi 0.125 不支持 Python 3.14 及以上
-          - python-version: "3.14"
-            env: pydantic-v1
-          - python-version: "3.15"
-            env: pydantic-v1
     env:
       OS: ${{ matrix.os }}
       PYTHON_VERSION: ${{ matrix.python-version }}
-      PYDANTIC_VERSION: ${{ matrix.env }}
 
     steps:
       - uses: actions/checkout@v7
@@ -46,7 +38,6 @@ jobs:
         uses: ./.github/actions/setup-python
         with:
           python-version: ${{ matrix.python-version }}
-          env-group: ${{ matrix.env }}
 
       - name: Run Pytest
         run: |
@@ -55,7 +46,7 @@ jobs:
       - name: Upload test results
         uses: codecov/test-results-action@v1
         with:
-          env_vars: OS,PYTHON_VERSION,PYDANTIC_VERSION
+          env_vars: OS,PYTHON_VERSION
           files: ./tests/junit.xml
           flags: unittests
         env:
@@ -64,7 +55,7 @@ jobs:
       - name: Upload coverage report
         uses: codecov/codecov-action@v7
         with:
-          env_vars: OS,PYTHON_VERSION,PYDANTIC_VERSION
+          env_vars: OS,PYTHON_VERSION
           files: ./tests/coverage.xml
           flags: unittests
           fail_ci_if_error: true

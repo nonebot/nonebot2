@@ -12,7 +12,9 @@ from typing import (  # noqa: UP035
     overload,
 )
 
-from nonebot.compat import custom_validation, type_validate_python
+from pydantic import TypeAdapter
+
+from nonebot.compat import custom_validation
 
 from .template import MessageTemplate
 
@@ -159,9 +161,10 @@ class Message(list[TMS], abc.ABC):
         elif isinstance(value, str):
             pass
         elif isinstance(value, dict):
-            value = type_validate_python(cls.get_segment_class(), value)
+            value = TypeAdapter(cls.get_segment_class()).validate_python(value)
         elif isinstance(value, Iterable):
-            value = [type_validate_python(cls.get_segment_class(), v) for v in value]
+            adapter = TypeAdapter(cls.get_segment_class())
+            value = [adapter.validate_python(segment) for segment in value]
         else:
             raise ValueError(
                 f"Expected str, dict or iterable for Message, got {type(value)}"

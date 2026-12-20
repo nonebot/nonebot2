@@ -52,7 +52,6 @@ from typing import Any, TypeVar, overload
 import loguru
 
 from nonebot.adapters import Adapter, Bot
-from nonebot.compat import model_dump
 from nonebot.config import DOTENV_TYPE, Config, Env
 from nonebot.drivers import ASGIMixin, Driver, combine_driver
 from nonebot.log import logger as logger
@@ -314,7 +313,7 @@ def init(*, _env_file: DOTENV_TYPE | None = None, **kwargs: Any) -> None:
             f"Current <y><b>Env: {escape_tag(env.environment)}</b></y>"
         )
         logger.opt(colors=True).debug(
-            f"Loaded <y><b>Config</b></y>: {escape_tag(str(model_dump(config)))}"
+            f"Loaded <y><b>Config</b></y>: {escape_tag(str(config.model_dump()))}"
         )
 
         DriverClass = _resolve_combine_expr(config.driver)
