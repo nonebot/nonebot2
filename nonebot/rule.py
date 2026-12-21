@@ -14,7 +14,7 @@ FrontMatter:
 from argparse import Action, ArgumentError
 from argparse import ArgumentParser as ArgParser
 from argparse import Namespace as Namespace
-from collections.abc import Sequence
+from collections.abc import Iterable
 from contextvars import ContextVar
 from gettext import gettext
 from itertools import chain, product
@@ -454,13 +454,13 @@ class ArgumentParser(ArgParser):
         @overload
         def parse_known_args(
             self,
-            args: Sequence[str | MessageSegment] | None = None,
+            args: Iterable[str | MessageSegment] | None = None,
             namespace: None = None,
         ) -> tuple[Namespace, list[str | MessageSegment]]: ...
 
         @overload
         def parse_known_args(
-            self, args: Sequence[str | MessageSegment] | None, namespace: T
+            self, args: Iterable[str | MessageSegment] | None, namespace: T
         ) -> tuple[T, list[str | MessageSegment]]: ...
 
         @overload
@@ -470,20 +470,20 @@ class ArgumentParser(ArgParser):
 
         def parse_known_args(  # pyright: ignore[reportIncompatibleMethodOverride]
             self,
-            args: Sequence[str | MessageSegment] | None = None,
+            args: Iterable[str | MessageSegment] | None = None,
             namespace: T | None = None,
         ) -> tuple[Namespace | T, list[str | MessageSegment]]: ...
 
     @overload
     def parse_args(
         self,
-        args: Sequence[str | MessageSegment] | None = None,
+        args: Iterable[str | MessageSegment] | None = None,
         namespace: None = None,
     ) -> Namespace: ...
 
     @overload
     def parse_args(
-        self, args: Sequence[str | MessageSegment] | None, namespace: T
+        self, args: Iterable[str | MessageSegment] | None, namespace: T
     ) -> T: ...
 
     @overload
@@ -491,7 +491,7 @@ class ArgumentParser(ArgParser):
 
     def parse_args(
         self,
-        args: Sequence[str | MessageSegment] | None = None,
+        args: Iterable[str | MessageSegment] | None = None,
         namespace: T | None = None,
     ) -> Namespace | T:
         result, argv = self.parse_known_args(args, namespace)

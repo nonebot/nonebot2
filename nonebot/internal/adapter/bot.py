@@ -82,9 +82,13 @@ class Bot(abc.ABC):
             logger.debug("Running CallingAPI hooks...")
 
             try:
+
+                async def _run_calling_hook(hook: T_CallingAPIHook) -> None:
+                    await hook(self, api, data)
+
                 async with anyio.create_task_group() as tg:
                     for hook in self._calling_api_hook:
-                        tg.start_soon(hook, self, api, data)
+                        tg.start_soon(_run_calling_hook, hook)
             except* MockApiException as exc_group:
                 excs = list(flatten_exception_group(exc_group))
                 if len(excs) > 1:
@@ -114,9 +118,13 @@ class Bot(abc.ABC):
             logger.debug("Running CalledAPI hooks...")
 
             try:
+
+                async def _run_called_hook(hook: T_CalledAPIHook) -> None:
+                    await hook(self, exception, api, data, result)
+
                 async with anyio.create_task_group() as tg:
                     for hook in self._called_api_hook:
-                        tg.start_soon(hook, self, exception, api, data, result)
+                        tg.start_soon(_run_called_hook, hook)
             except* MockApiException as exc_group:
                 excs = list(flatten_exception_group(exc_group))
                 if len(excs) > 1:
