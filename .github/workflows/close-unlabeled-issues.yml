@@ -1,0 +1,31 @@
+name: Close Unlabeled Issues
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  issues: write
+
+jobs:
+  close:
+    if: github.event.issue.labels[0] == null
+    runs-on: ubuntu-slim
+    steps:
+      - name: Close unlabeled issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_URL: ${{ github.event.issue.html_url }}
+          ISSUE_AUTHOR: ${{ github.event.issue.user.login }}
+        run: |
+          # GitHub maps Maintain to write and Triage to read.
+          permission=$(gh api "repos/$GITHUB_REPOSITORY/collaborators/$ISSUE_AUTHOR/permission" --jq '.permission')
+          if [[ "$permission" == write || "$permission" == admin ]]; then
+            exit 0
+          fi
+
+          status=$(gh issue view "$ISSUE_URL" --json state,labels --jq '.state == "OPEN" and (.labels | length == 0)')
+          if [[ "$status" == true ]]; then
+            gh issue close "$ISSUE_URL" --reason 'not planned' --comment \
+              '此 Issue 缺少模板标签，已自动关闭。请通过 [Issue 模板](https://github.com/${{ github.repository }}/issues/new/choose) 重新提交。发布插件请使用 [NoneBot 插件商店](https://nonebot.dev/store/plugins) 的发布表单。'
+          fi
