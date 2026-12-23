@@ -12167,4 +12167,16 @@
     "tags": [],
     "is_official": false
   },
+  {
+    "module_name": "nonebot_plugin_desearch",
+    "project_link": "nonebot-plugin-desearch",
+    "author_id": 10281306,
+    "tags": [
+      {
+        "label": "search",
+        "color": "#1e4094"
+      }
+    ],
+    "is_official": false
+  },
 ]
