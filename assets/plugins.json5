@@ -12167,4 +12167,24 @@
     "tags": [],
     "is_official": false
   },
+  {
+    "module_name": "nonebot_plugin_nonebot",
+    "project_link": "nonebot-plugin-nonebot",
+    "author_id": 67693593,
+    "tags": [
+      {
+        "label": "状态",
+        "color": "#16b1c5"
+      },
+      {
+        "label": "服务器状态",
+        "color": "#d418ea"
+      },
+      {
+        "label": "server",
+        "color": "#b3d517"
+      }
+    ],
+    "is_official": false
+  },
 ]
