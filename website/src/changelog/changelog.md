@@ -43,6 +43,7 @@ toc_max_heading_level: 2
 
 ### 🍻 插件发布
 
+- Plugin: LaVI [@noneflow](https://github.com/noneflow) ([#4281](https://github.com/nonebot/nonebot2/pull/4281))
 - Plugin: 卫戍协议找队友 [@noneflow](https://github.com/noneflow) ([#4277](https://github.com/nonebot/nonebot2/pull/4277))
 - Plugin: Ace 媒体创作助手 [@noneflow](https://github.com/noneflow) ([#4258](https://github.com/nonebot/nonebot2/pull/4258))
 - Plugin: 天气战士 [@noneflow](https://github.com/noneflow) ([#4235](https://github.com/nonebot/nonebot2/pull/4235))
