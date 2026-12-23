@@ -12167,4 +12167,24 @@
     "tags": [],
     "is_official": false
   },
+  {
+    "module_name": "nonebot_plugin_qqmusic",
+    "project_link": "nonebot-plugin-qqmusic",
+    "author_id": 130163822,
+    "tags": [
+      {
+        "label": "音乐",
+        "color": "#ea5252"
+      },
+      {
+        "label": "点歌",
+        "color": "#12b7f5"
+      },
+      {
+        "label": "QQ音乐",
+        "color": "#31c27c"
+      }
+    ],
+    "is_official": false
+  },
 ]
