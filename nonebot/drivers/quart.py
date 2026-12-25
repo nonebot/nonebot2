@@ -37,10 +37,16 @@ try:
     from quart import Quart, Request, Response
     from quart import Websocket as QuartWebSocket
     from quart import request as _request
-    from quart.ctx import WebsocketContext
     from quart.datastructures import FileStorage
-    from quart.globals import websocket_ctx
     import uvicorn
+
+    try:
+        from quart.ctx import WebsocketContext  # type: ignore
+        from quart.globals import websocket_ctx  # type: ignore
+    except ImportError:
+        # Quart >= 0.23.0 merged WebsocketContext into AppContext
+        from quart.ctx import AppContext as WebsocketContext
+        from quart.globals import app_ctx as websocket_ctx
 except ModuleNotFoundError as e:  # pragma: no cover
     raise ImportError(
         "Please install Quart first to use this driver. "
