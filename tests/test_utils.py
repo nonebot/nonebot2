@@ -1,7 +1,7 @@
 import copy
+from functools import partial
 import json
 import pickle
-from functools import partial
 from typing import ClassVar, Dict, List, Literal, TypeVar, Union  # noqa: UP035
 
 from pydantic import ValidationError
