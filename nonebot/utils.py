@@ -221,8 +221,10 @@ def _type_is_complex_inner(type_: type[Any] | None) -> bool:
 
 def is_coroutine_callable(call: Callable[..., Any]) -> bool:
     """检查 call 是否是一个 callable 协程函数"""
-    if inspect.iscoroutinefunction(call):
-        return True
+    while isinstance(call, partial):
+        call = call.func
+    if inspect.isroutine(call):
+        return inspect.iscoroutinefunction(call)
     if inspect.isclass(call):
         return False
     func_ = getattr(call, "__call__", None)

@@ -1,4 +1,5 @@
 from contextlib import suppress
+from functools import partial
 import re
 import sys
 
@@ -30,6 +31,7 @@ from nonebot.params import (
     BotParam,
     DefaultParam,
     DependParam,
+    Depends,
     EventParam,
     ExceptionParam,
     MatcherParam,
@@ -38,6 +40,21 @@ from nonebot.params import (
 from utils import FakeMessage, make_fake_event
 
 UNKNOWN_PARAM = "Unknown parameter"
+
+
+@pytest.mark.anyio
+async def test_partial_dependency():
+    async def get_value(value: int) -> int:
+        return value
+
+    async def handler(value: int = Depends(partial(get_value, 42))) -> int:
+        return value
+
+    dependent = Dependent.parse(call=handler, allow_types=[DependParam])
+    assert await dependent() == 42
+
+    direct = Dependent.parse(call=partial(get_value, 42), allow_types=[])
+    assert await direct() == 42
 
 
 @pytest.mark.anyio
