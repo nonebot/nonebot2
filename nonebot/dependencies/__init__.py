@@ -213,11 +213,11 @@ class Dependent(Generic[R]):
             result[field.name] = value
 
         async with anyio.create_task_group() as tg:
-            for field in self.params:
+            for f in self.params:
                 # shield the task to prevent cancellation
                 # when one of the tasks raises an exception
                 # this will improve the dependency cache reusability
-                tg.start_soon(run_coro_with_shield, _solve_field(field, params))
+                tg.start_soon(run_coro_with_shield, _solve_field(f, params))
 
         return result
 
