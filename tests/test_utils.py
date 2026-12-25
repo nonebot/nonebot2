@@ -1,6 +1,7 @@
 import copy
 import json
 import pickle
+from functools import partial
 from typing import ClassVar, Dict, List, Literal, TypeVar, Union  # noqa: UP035
 
 from pydantic import ValidationError
@@ -81,6 +82,8 @@ def test_is_coroutine_callable():
         def __call__(self): ...
 
     assert is_coroutine_callable(test1)
+    assert is_coroutine_callable(partial(test1))
+    assert not is_coroutine_callable(partial(test2))
     assert not is_coroutine_callable(test2)
     assert not is_coroutine_callable(TestClass1)
     assert is_coroutine_callable(TestClass1())
