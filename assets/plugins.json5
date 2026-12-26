@@ -12167,4 +12167,20 @@
     "tags": [],
     "is_official": false
   },
+  {
+    "module_name": "nonebot_plugin_valuecli",
+    "project_link": "nonebot-plugin-valuecli",
+    "author_id": 67693593,
+    "tags": [
+      {
+        "label": "经济",
+        "color": "#e90606"
+      },
+      {
+        "label": "管理",
+        "color": "#0691e9"
+      }
+    ],
+    "is_official": false
+  },
 ]
