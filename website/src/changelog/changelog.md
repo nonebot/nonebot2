@@ -13,6 +13,7 @@ toc_max_heading_level: 2
 
 ### 🍻 插件发布
 
+- Plugin: NoneBot2 状态 [@noneflow](https://github.com/noneflow) ([#4290](https://github.com/nonebot/nonebot2/pull/4290))
 - Plugin: Gemini 工具箱 [@noneflow](https://github.com/noneflow) ([#4287](https://github.com/nonebot/nonebot2/pull/4287))
 
 ## v2.6.0
