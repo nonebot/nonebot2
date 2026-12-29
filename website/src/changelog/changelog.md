@@ -7,7 +7,9 @@ toc_max_heading_level: 2
 
 ## 最近更新
 
-- No changes
+### 📝 文档
+
+- Docs: 格式化文档字符串中的示例代码 [@he0119](https://github.com/he0119) ([#4313](https://github.com/nonebot/nonebot2/pull/4313))
 
 ## v2.6.0
 
