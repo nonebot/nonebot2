@@ -278,6 +278,9 @@ class DotEnvSettingsSource(BaseSettingsSource):
                 _tmp[last_key] = env_val
                 d[env_name] = deep_update(d.get(env_name, {}), result)
             elif not nested_keys:
+                # nested keys may come first, keep them on top of the dict value
+                if isinstance(env_val, dict) and isinstance(d.get(env_name), dict):
+                    env_val = deep_update(env_val, d[env_name])
                 d[env_name] = env_val
 
         return d
