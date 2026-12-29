@@ -12199,4 +12199,24 @@
     ],
     "is_official": false
   },
+  {
+    "module_name": "nonebot_plugin_what2listen",
+    "project_link": "nonebot-plugin-what2listen",
+    "author_id": 59276590,
+    "tags": [
+      {
+        "label": "音乐",
+        "color": "#ea5252"
+      },
+      {
+        "label": "群聊",
+        "color": "#4088cc"
+      },
+      {
+        "label": "歌单",
+        "color": "#229977"
+      }
+    ],
+    "is_official": false
+  },
 ]
