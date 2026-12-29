@@ -12199,4 +12199,20 @@
     ],
     "is_official": false
   },
+  {
+    "module_name": "nonebot_plugin_maa_remote",
+    "project_link": "nonebot-plugin-maa-remote",
+    "author_id": 62124595,
+    "tags": [
+      {
+        "label": "maa",
+        "color": "#ea5252"
+      },
+      {
+        "label": "明日方舟",
+        "color": "#52e5ea"
+      }
+    ],
+    "is_official": false
+  },
 ]
