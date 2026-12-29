@@ -13,6 +13,7 @@ toc_max_heading_level: 2
 
 ### 📝 文档
 
+- Docs: 补全正则匹配规则和响应器示例中的 re 导入 [@luxiaoyu070](https://github.com/luxiaoyu070) ([#4307](https://github.com/nonebot/nonebot2/pull/4307))
 - Docs: 格式化文档字符串中的示例代码 [@he0119](https://github.com/he0119) ([#4313](https://github.com/nonebot/nonebot2/pull/4313))
 
 ### 🍻 插件发布
