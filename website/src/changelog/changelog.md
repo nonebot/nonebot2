@@ -7,6 +7,10 @@ toc_max_heading_level: 2
 
 ## 最近更新
 
+### 🐛 Bug 修复
+
+- Bug: 修复 functools.partial 包装的异步函数被识别为同步函数的问题 [@shiinapple](https://github.com/shiinapple) ([#4304](https://github.com/nonebot/nonebot2/pull/4304))
+
 ### 📝 文档
 
 - Docs: 格式化文档字符串中的示例代码 [@he0119](https://github.com/he0119) ([#4313](https://github.com/nonebot/nonebot2/pull/4313))
