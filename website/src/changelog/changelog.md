@@ -11,6 +11,10 @@ toc_max_heading_level: 2
 
 - Docs: 格式化文档字符串中的示例代码 [@he0119](https://github.com/he0119) ([#4313](https://github.com/nonebot/nonebot2/pull/4313))
 
+### 🍻 插件发布
+
+- Plugin: Gemini 工具箱 [@noneflow](https://github.com/noneflow) ([#4287](https://github.com/nonebot/nonebot2/pull/4287))
+
 ## v2.6.0
 
 ### 💥 破坏性变更
