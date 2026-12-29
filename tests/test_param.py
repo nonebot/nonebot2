@@ -1,4 +1,5 @@
-from contextlib import suppress
+from contextlib import AsyncExitStack, nullcontext, suppress
+from functools import partial
 import re
 import sys
 
@@ -30,6 +31,7 @@ from nonebot.params import (
     BotParam,
     DefaultParam,
     DependParam,
+    Depends,
     EventParam,
     ExceptionParam,
     MatcherParam,
@@ -38,6 +40,74 @@ from nonebot.params import (
 from utils import FakeMessage, make_fake_event
 
 UNKNOWN_PARAM = "Unknown parameter"
+
+
+@pytest.mark.anyio
+async def test_partial_dependency():
+    async def get_value(value: int) -> int:
+        return value
+
+    async def handler(value: int = Depends(partial(get_value, 42))) -> int:
+        return value
+
+    dependent = Dependent.parse(call=handler, allow_types=[DependParam])
+    assert await dependent() == 42
+
+    direct = Dependent.parse(call=partial(get_value, 42), allow_types=[])
+    assert await direct() == 42
+
+
+@pytest.mark.anyio
+async def test_nested_partial_dependency():
+    class Add:
+        async def __call__(self, x: int, y: int) -> int:
+            return x + y
+
+    inner = partial(Add(), 40)
+    inner.__doc__ = "Add 40."  # 防止 CPython 将两层 partial 合并
+    outer = partial(inner, 2)
+    assert outer.func is inner
+
+    async def handler(value: int = Depends(outer)) -> int:
+        return value
+
+    dependent = Dependent.parse(call=handler, allow_types=[DependParam])
+    assert await dependent() == 42
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("fail", [False, True])
+async def test_partial_generator_dependency(fail: bool):
+    closed = []
+
+    class SyncDependency:
+        def __call__(self, value: int):
+            try:
+                yield value
+            finally:
+                closed.append(value)
+
+    class AsyncDependency:
+        async def __call__(self, value: int):
+            try:
+                yield value
+            finally:
+                closed.append(value)
+
+    async def handler(
+        first: int = Depends(partial(SyncDependency(), 1)),
+        second: int = Depends(partial(AsyncDependency(), 2)),
+    ):
+        assert (first, second) == (1, 2)
+        assert not closed
+        if fail:
+            raise ValueError("handler failed")
+
+    dependent = Dependent.parse(call=handler, allow_types=[DependParam])
+    with pytest.raises(ValueError, match="handler failed") if fail else nullcontext():
+        async with AsyncExitStack() as stack:
+            await dependent(stack=stack)
+    assert sorted(closed) == [1, 2]
 
 
 @pytest.mark.anyio
