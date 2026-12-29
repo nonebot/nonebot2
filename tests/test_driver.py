@@ -814,6 +814,38 @@ async def test_websocket_client(driver: Driver, server_url: URL):
 
 @pytest.mark.anyio
 @pytest.mark.parametrize(
+    "driver",
+    [
+        pytest.param("nonebot.drivers.websockets:Driver", id="websockets"),
+        pytest.param("nonebot.drivers.aiohttp:Driver", id="aiohttp"),
+    ],
+    indirect=True,
+)
+async def test_websocket_client_cookies(driver: Driver, server_url: URL):
+    """WebSocket handshake carries both the headers and the cookies of the request."""
+    assert isinstance(driver, WebSocketClientMixin)
+
+    request = Request(
+        "GET",
+        server_url.with_scheme("ws"),
+        headers={"X-Test": "test"},
+        cookies={"session": "test"},
+    )
+    async with driver.websocket(request) as ws:
+        await ws.send("headers")
+        headers = json.loads(await ws.receive_text())
+        assert headers.get("X-Test") == "test"
+        assert headers.get("Cookie") == "session=test"
+
+        await ws.send("quit")
+        with pytest.raises(WebSocketClosed):
+            await ws.receive()
+
+    await anyio.sleep(1)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
     ("msg_type"),
     [
         pytest.param("CLOSE", id="aiohttp-close"),

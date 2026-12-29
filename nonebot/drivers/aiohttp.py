@@ -348,7 +348,7 @@ class Mixin(HTTPClientMixin, WebSocketClientMixin):
                 setup.url,
                 method=setup.method,
                 timeout=timeout,
-                headers=setup.headers,
+                headers=CIMultiDict(setup.headers, **setup.cookies.as_header(setup)),
                 proxy=setup.proxy,
                 autoping=heartbeat is not None,
                 heartbeat=heartbeat,

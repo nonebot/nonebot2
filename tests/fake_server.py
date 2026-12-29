@@ -113,6 +113,10 @@ def websocket_echo(request: Request) -> Response:
                         CloseConnection(CloseReason.NORMAL_CLOSURE, "bye")
                     )
                     running = False
+                elif event.data == "headers":
+                    out_data += ws.send(
+                        TextMessage(data=json.dumps(dict(request.headers)))
+                    )
                 else:
                     out_data += ws.send(TextMessage(data=event.data))
             elif isinstance(event, BytesMessage):
