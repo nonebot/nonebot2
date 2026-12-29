@@ -122,6 +122,7 @@ def get_adapter(name: str | type[Adapter]) -> Adapter:
     用法:
         ```python
         from nonebot.adapters.console import Adapter
+
         adapter = nonebot.get_adapter(Adapter)
         ```
     """
