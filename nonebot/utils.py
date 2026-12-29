@@ -219,10 +219,15 @@ def _type_is_complex_inner(type_: type[Any] | None) -> bool:
     ) or dataclasses.is_dataclass(type_)
 
 
-def is_coroutine_callable(call: Callable[..., Any]) -> bool:
-    """检查 call 是否是一个 callable 协程函数"""
+def _unwrap_partial(call: Callable[..., Any]) -> Callable[..., Any]:
     while isinstance(call, partial):
         call = call.func
+    return call
+
+
+def is_coroutine_callable(call: Callable[..., Any]) -> bool:
+    """检查 call 是否是一个 callable 协程函数"""
+    call = _unwrap_partial(call)
     if inspect.isroutine(call):
         return inspect.iscoroutinefunction(call)
     if inspect.isclass(call):
@@ -233,6 +238,9 @@ def is_coroutine_callable(call: Callable[..., Any]) -> bool:
 
 def is_gen_callable(call: Callable[..., Any]) -> bool:
     """检查 call 是否是一个生成器函数"""
+    call = _unwrap_partial(call)
+    if inspect.isclass(call):
+        return False
     if inspect.isgeneratorfunction(call):
         return True
     func_ = getattr(call, "__call__", None)
@@ -241,6 +249,9 @@ def is_gen_callable(call: Callable[..., Any]) -> bool:
 
 def is_async_gen_callable(call: Callable[..., Any]) -> bool:
     """检查 call 是否是一个异步生成器函数"""
+    call = _unwrap_partial(call)
+    if inspect.isclass(call):
+        return False
     if inspect.isasyncgenfunction(call):
         return True
     func_ = getattr(call, "__call__", None)
