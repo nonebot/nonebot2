@@ -235,6 +235,8 @@ matcher = on_shell_command("cmd", parser=parser)
 例如，我们可以创建一个匹配消息中包含字母并且忽略大小写的规则：
 
 ```python
+import re
+
 from nonebot.rule import regex
 
 rule = regex(r"[a-z]+", flags=re.IGNORECASE)
@@ -243,6 +245,8 @@ rule = regex(r"[a-z]+", flags=re.IGNORECASE)
 也可以直接使用辅助函数新建一个响应器：
 
 ```python
+import re
+
 from nonebot import on_regex
 
 matcher = on_regex(r"[a-z]+", flags=re.IGNORECASE)
