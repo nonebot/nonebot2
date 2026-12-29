@@ -1,4 +1,5 @@
 import copy
+from functools import partial
 import json
 import pickle
 from typing import ClassVar, Dict, List, Literal, TypeVar, Union  # noqa: UP035
@@ -81,6 +82,11 @@ def test_is_coroutine_callable():
         def __call__(self): ...
 
     assert is_coroutine_callable(test1)
+    assert is_coroutine_callable(partial(test1))
+    assert not is_coroutine_callable(partial(test2))
+    assert not is_coroutine_callable(partial(TestClass1))
+    assert is_coroutine_callable(partial(TestClass1()))
+    assert not is_coroutine_callable(partial(TestClass2()))
     assert not is_coroutine_callable(test2)
     assert not is_coroutine_callable(TestClass1)
     assert is_coroutine_callable(TestClass1())
@@ -108,9 +114,14 @@ def test_is_gen_callable():
         def __call__(self): ...
 
     assert is_gen_callable(test1)
+    assert is_gen_callable(partial(test1))
     assert not is_gen_callable(test2)
     assert not is_gen_callable(test3)
     assert is_gen_callable(TestClass1())
+    assert is_gen_callable(partial(TestClass1()))
+    assert not is_gen_callable(TestClass1)
+    assert not is_gen_callable(partial(TestClass1))
+    assert not is_gen_callable(partial(TestClass2()))
     assert not is_gen_callable(TestClass2())
     assert not is_gen_callable(TestClass3())
 
@@ -136,9 +147,14 @@ def test_is_async_gen_callable():
         async def __call__(self): ...
 
     assert is_async_gen_callable(test1)
+    assert is_async_gen_callable(partial(test1))
     assert not is_async_gen_callable(test2)
     assert not is_async_gen_callable(test3)
     assert is_async_gen_callable(TestClass1())
+    assert is_async_gen_callable(partial(TestClass1()))
+    assert not is_async_gen_callable(TestClass1)
+    assert not is_async_gen_callable(partial(TestClass1))
+    assert not is_async_gen_callable(partial(TestClass2()))
     assert not is_async_gen_callable(TestClass2())
     assert not is_async_gen_callable(TestClass3())
 

@@ -84,6 +84,7 @@ line-length = 88
 
 [tool.ruff.format]
 line-ending = "lf"
+docstring-code-format = true
 
 [tool.ruff.lint]
 select = [
