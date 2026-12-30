@@ -12199,4 +12199,16 @@
     ],
     "is_official": false
   },
+  {
+    "module_name": "nonebot_plugin_automatio",
+    "project_link": "nonebot-plugin-automatio",
+    "author_id": 1984909,
+    "tags": [
+      {
+        "label": "search",
+        "color": "#1e4094"
+      }
+    ],
+    "is_official": false
+  },
 ]
