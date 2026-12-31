@@ -12199,4 +12199,24 @@
     ],
     "is_official": false
   },
+  {
+    "module_name": "nonebot_plugin_newyear",
+    "project_link": "nonebot-plugin-newyear",
+    "author_id": 57578111,
+    "tags": [
+      {
+        "label": "跨年",
+        "color": "#ea5252"
+      },
+      {
+        "label": "新年",
+        "color": "#f59e0b"
+      },
+      {
+        "label": "定时",
+        "color": "#3b82f6"
+      }
+    ],
+    "is_official": false
+  },
 ]
